@@ -1,0 +1,230 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:calculator_app/bom_engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Port of test_auto_panel_calculator.py — verifies the Dart engine matches
+/// the workbook/ERP Python engine exactly.
+void main() {
+  late List<Map<String, dynamic>> catalog;
+
+  Map<String, dynamic> sampleInputs() => {
+        'product_type': 'HYPN',
+        'pump_model': 'Submersible Pump',
+        'switchgear_make': 'Schneider',
+        'panel_application': 'DOMESTIC',
+        'vfd_make': 'Delta',
+        'phase': '3PH',
+        'pump_current': '40',
+        'pump_hp': '20',
+        'num_pumps': '3',
+        'starter_type': 'STARDELTA',
+        'num_vfd': '3',
+        'multivfd_bypass': 'NO',
+        'olr_required': 'NO',
+        'indicator_required': 'NO',
+        'panel_type': 'INDOOR',
+      };
+
+  setUpAll(() {
+    final raw = File('assets/material_catalog.json').readAsStringSync();
+    catalog = (jsonDecode(raw) as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  });
+
+  test('matches workbook sample formulas', () {
+    final v = calculateWorkbookValues(sampleInputs());
+    expect(v['kilowatt'], 14.9);
+    expect(v['individual_pump_current'], 40);
+    expect(v['total_current'], 120);
+    expect(v['controller_type'], 'HMI');
+    expect(v['main_incomer_type'], 'THREE POLE MCCB');
+    expect(v['contactor_count'], 0);
+    expect(v['olr_count'], 0);
+    expect(v['air_filter_count'], 4);
+    expect(v['fan_count'], 2);
+    expect(v['endlock_count'], 15);
+    expect(v['cable_tray_count'], 6);
+    expect(v['din_rail_count'], 3);
+    expect(v['labor_cost'], 2250);
+  });
+
+  test('derives current when entry is blank', () {
+    final inputs = sampleInputs()
+      ..['pump_current'] = ''
+      ..['num_vfd'] = '1';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['individual_pump_current'], 40);
+    expect(v['total_current'], 120);
+  });
+
+  test('automatic starter selects from hp', () {
+    final low = calculateWorkbookValues(sampleInputs()
+      ..['pump_hp'] = '5'
+      ..['starter_type'] = 'Automatic Selector');
+    final high = calculateWorkbookValues(sampleInputs()
+      ..['pump_hp'] = '20'
+      ..['starter_type'] = 'Automatic Selector');
+    expect(low['starter_type'], 'DOL');
+    expect(high['starter_type'], 'STARDELTA');
+  });
+
+  test('single phase input and output wire split', () {
+    final inputs = sampleInputs()
+      ..['phase'] = '1PH'
+      ..['num_vfd'] = '1';
+    final v = calculateWorkbookValues(inputs);
+    final mockCatalog = <Map<String, dynamic>>[];
+    for (final (sku, color, gauge) in [
+      ('RED-IN', 'RED', '35'),
+      ('BLACK-IN', 'BLACK', '35'),
+      ('RED-OUT', 'RED', '2.5'),
+      ('BLACK-OUT', 'BLACK', '2.5'),
+    ]) {
+      mockCatalog.add({
+        'SKU': sku,
+        'Category': 'Wire',
+        'make': 'polycab',
+        'SUB Category Type 1': color,
+        'SUB Category Type 3': gauge,
+        'Item Name': '$color WIRE $gauge SQMM',
+        'DP': '10',
+      });
+    }
+    final bom = buildWorkbookBom(inputs, v, mockCatalog);
+    final wireLines = {
+      for (final it in bom)
+        if (['RED-IN', 'BLACK-IN', 'RED-OUT', 'BLACK-OUT']
+            .contains(it['SKU']))
+          '${it['SKU']}': it['Qty'],
+    };
+    expect(v['input_wire_per_conductor'], 2.5);
+    expect(v['pump_output_wire_per_conductor'], 4.5);
+    expect(wireLines['RED-IN'], 2.5);
+    expect(wireLines['BLACK-IN'], 2.5);
+    expect(wireLines['RED-OUT'], 4.5);
+    expect(wireLines['BLACK-OUT'], 4.5);
+  });
+
+  test('rejects more vfds than pumps', () {
+    final inputs = sampleInputs()
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '3';
+    expect(() => calculateWorkbookValues(inputs), throwsArgumentError);
+  });
+
+  test('sample inputs build workbook sku rows', () {
+    final inputs = sampleInputs()..['breaking_capacity'] = '25KA';
+    final values = calculateWorkbookValues(inputs);
+    final bom = buildWorkbookBom(inputs, values, catalog);
+    final skuQty = {for (final it in bom) '${it['SKU']}': it['Qty']};
+
+    expect(skuQty['4'], 1);
+    expect(skuQty['15'], 1);
+    expect(skuQty['17'], 1);
+    expect(skuQty['31'], 1);
+    expect(skuQty['111'], 1);
+    expect(skuQty['132'], 1);
+    expect(skuQty['316'], 3);
+    expect(skuQty['354'], closeTo(1.67, 0.001));
+    expect(skuQty['349'], 14);
+    expect(skuQty['20'], 3);
+
+    final controller = bom.firstWhere((it) => '${it['SKU']}' == '4');
+    for (final f in [
+      'Category',
+      'make',
+      'SUB Category Type 1',
+      'SUB Category Type 2',
+      'SUB Category Type 3',
+      'Item Name',
+      'Unit',
+      'List Price',
+      'DP Discount',
+      'DP',
+    ]) {
+      expect(controller.containsKey(f), isTrue, reason: 'missing $f');
+    }
+    expect(controller['Unit'], 'Nos');
+    expect(double.parse('${controller['List Price']}'), 70000);
+    expect(double.parse('${controller['DP Discount']}'), 50);
+  });
+
+  test('olr automatic selector not treated as yes', () {
+    final inputs = sampleInputs()
+      ..['num_vfd'] = '0'
+      ..['panel_application'] = 'INDUSTRIAL'
+      ..['olr_required'] = 'Automatic Selector';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['olr_count'], 0);
+    expect(v['spp_count'], 0);
+  });
+
+  test('configurable input wire length', () {
+    final inputs = sampleInputs()..['input_wire_type'] = '10 meter';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['input_wire_per_conductor'], closeTo(3.33, 0.001));
+  });
+
+  test('configurable output wire multiplier', () {
+    final inputs = sampleInputs()..['output_wire_multiplier'] = '15';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['pump_output_wire_per_conductor'], closeTo(5.0, 0.001));
+  });
+
+  test('cts count dol starter', () {
+    final inputs = sampleInputs()
+      ..['starter_type'] = 'DOL'
+      ..['num_vfd'] = '0';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['output_cts_count'], 9);
+  });
+
+  test('cts count stardelta starter', () {
+    final inputs = sampleInputs()
+      ..['starter_type'] = 'STARDELTA'
+      ..['num_vfd'] = '0';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['output_cts_count'], 18);
+  });
+
+  test('cts per color 3phase', () {
+    final inputs = sampleInputs()
+      ..['starter_type'] = 'DOL'
+      ..['num_vfd'] = '0';
+    final v = calculateWorkbookValues(inputs);
+    final bom = buildWorkbookBom(inputs, v, catalog);
+    final ctsItems =
+        bom.where((it) => '${it['Item_Name']}'.contains('CTS 6U')).toList();
+    expect(ctsItems.length, 3);
+    for (final cts in ctsItems) {
+      expect(cts['Qty'], 3.0);
+    }
+  });
+
+  test('control cts count dlc', () {
+    final inputs = sampleInputs()..['num_vfd'] = '0';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['control_cts_count'], 11);
+  });
+
+  test('control cts count hmi', () {
+    final inputs = sampleInputs()..['num_vfd'] = '1';
+    final v = calculateWorkbookValues(inputs);
+    expect(v['control_cts_count'], 14);
+  });
+
+  test('cts model based on current', () {
+    final inputs = sampleInputs()
+      ..['pump_current'] = '30'
+      ..['starter_type'] = 'DOL'
+      ..['num_vfd'] = '0';
+    final v = calculateWorkbookValues(inputs);
+    final bom = buildWorkbookBom(inputs, v, catalog);
+    final ctsItems =
+        bom.where((it) => '${it['Item_Name']}'.contains('CTS 6U')).toList();
+    expect(ctsItems, isNotEmpty);
+  });
+}
