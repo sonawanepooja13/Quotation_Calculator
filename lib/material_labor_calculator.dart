@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'amount_in_words.dart';
 import 'bom_engine.dart';
 
 /// Material & Labor Calculator — Flutter port of the HTML redesign.
@@ -83,11 +84,11 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   static const _enclosures = ['INDOOR', 'OUTDOOR', 'RITTAL'];
 
   static const _ctrlOptions = <String, String>{
-    'AUTO': 'Auto (sheet rule)',
+    'AUTO': 'Auto (total pump HP and VFD count)',
     '1': 'SKU 1 — AI-PCU01 HMI',
     '2': 'SKU 2 — AI-PCU02 HMI',
     '3': 'SKU 3 — MVFD <15 HP',
-    '4': 'SKU 4 — MVFD 15–25 HP',
+    '4': 'SKU 4 — MVFD ≥15 and <25 HP',
     '5': 'SKU 5 — MVFD ≥25 HP',
     '6': 'SKU 6 — HMI CONTROLLER STP',
     '10': 'SKU 10 — DLC02 DEWATERING',
@@ -97,10 +98,12 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     '1': 'AI-PCU01 HMI (≤3 HP SVFD)',
     '2': 'AI-PCU02 HMI (≥4 HP SVFD)',
     '3': 'AIPCU HMI CONTROLLER MULTIVFD (<15 HP)',
-    '4': 'AIPCU HMI CONTROLLER MULTIVFD (15–25 HP)',
+    '4': 'AIPCU HMI CONTROLLER MULTIVFD (≥15 and <25 HP)',
     '5': 'AIPCU HMI CONTROLLER MULTIVFD (≥25 HP)',
     '6': 'HMI CONTROLLER STP',
     '10': 'DLC02 DEWATERING',
+    '9': 'DLC02 (Regular)',
+    '11': 'DLC02 (Thermal and moisture protection)',
   };
 
   @override
@@ -120,6 +123,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     if (t.isEmpty) return _round(_hp * 2, 2);
     return double.tryParse(t) ?? 0;
   }
+
   int get _multiplier => _numVfds > 0 ? _numVfds : _numPumps;
   double get _totalCurrent => _round(_flc * _multiplier, 2);
 
@@ -130,10 +134,14 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
 
   String get _sku {
     if (_ctrlOverride != 'AUTO') return _ctrlOverride;
-    if (_numVfds <= 1) return _hp <= 3 ? '1' : '2';
-    if (_hp < 15) return '3';
-    if (_hp < 25) return '4';
-    return '5';
+    if (_numVfds == 0) {
+      return _thermal == 'YES' || _humidity == 'YES' ? '11' : '9';
+    }
+    return hmiControllerSkuFor(
+      pumpHp: _hp,
+      pumpCount: _numPumps,
+      vfdCount: _numVfds,
+    );
   }
 
   String get _family => int.parse(_sku) >= 9 ? 'DLC' : 'HMI';
@@ -266,11 +274,9 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       padding: const EdgeInsets.only(bottom: 4),
       child: Row(
         children: [
-          Text(text,
-              style: const TextStyle(color: _muted, fontSize: 12)),
+          Text(text, style: const TextStyle(color: _muted, fontSize: 12)),
           if (unit != null)
-            Text(' $unit',
-                style: const TextStyle(color: _muted, fontSize: 11)),
+            Text(' $unit', style: const TextStyle(color: _muted, fontSize: 11)),
         ],
       ),
     );
@@ -282,8 +288,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       hintStyle: const TextStyle(color: _muted, fontSize: 13),
       filled: true,
       fillColor: _panel2,
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(8),
         borderSide: const BorderSide(color: _border),
@@ -313,12 +318,16 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       icon: const Icon(Icons.arrow_drop_down, color: _muted, size: 20),
       decoration: _inputDeco(),
       items: items
-          .map((e) => DropdownMenuItem<T>(
-                value: e,
-                child: Text(labelOf?.call(e) ?? e.toString(),
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: _text, fontSize: 13)),
-              ))
+          .map(
+            (e) => DropdownMenuItem<T>(
+              value: e,
+              child: Text(
+                labelOf?.call(e) ?? e.toString(),
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: _text, fontSize: 13),
+              ),
+            ),
+          )
           .toList(),
       onChanged: (v) {
         if (v != null) {
@@ -328,12 +337,14 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     );
   }
 
-  Widget _numberField(TextEditingController ctrl,
-      {String? unit, List<TextInputFormatter>? formatters}) {
+  Widget _numberField(
+    TextEditingController ctrl, {
+    String? unit,
+    List<TextInputFormatter>? formatters,
+  }) {
     return TextField(
       controller: ctrl,
-      keyboardType:
-          const TextInputType.numberWithOptions(decimal: true),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
       inputFormatters: formatters,
       style: const TextStyle(color: _text, fontSize: 13),
       decoration: _inputDeco().copyWith(
@@ -361,10 +372,12 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     for (var i = 0; i < fields.length; i += 2) {
       final left = fields[i];
       final right = i + 1 < fields.length ? fields[i + 1] : const Spacer();
-      rows.add(Padding(
-        padding: EdgeInsets.only(bottom: i + 2 < fields.length ? 12 : 0),
-        child: _pair(left, right),
-      ));
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(bottom: i + 2 < fields.length ? 12 : 0),
+          child: _pair(left, right),
+        ),
+      );
     }
     return Container(
       width: double.infinity,
@@ -372,12 +385,15 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title.toUpperCase(),
-              style: const TextStyle(
-                  color: _accent,
-                  fontSize: 12,
-                  letterSpacing: 1,
-                  fontWeight: FontWeight.w600)),
+          Text(
+            title.toUpperCase(),
+            style: const TextStyle(
+              color: _accent,
+              fontSize: 12,
+              letterSpacing: 1,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           const SizedBox(height: 10),
           ...rows,
         ],
@@ -423,7 +439,10 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
               value,
               textAlign: TextAlign.right,
               style: const TextStyle(
-                  color: _muted, fontSize: 13, fontWeight: FontWeight.w400),
+                color: _muted,
+                fontSize: 13,
+                fontWeight: FontWeight.w400,
+              ),
             ),
           ),
         ],
@@ -431,8 +450,11 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     );
   }
 
-  Widget _actionButton(String label,
-      {bool primary = false, required VoidCallback onTap}) {
+  Widget _actionButton(
+    String label, {
+    bool primary = false,
+    required VoidCallback onTap,
+  }) {
     return OutlinedButton(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
@@ -442,8 +464,10 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
-      child: Text(label,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
     );
   }
 
@@ -471,19 +495,23 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
             Container(
               width: double.infinity,
               color: _accent,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
               child: const Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('SAARK EXPLORATION PRIVATE LIMITED',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.3)),
-                  Text('Sales & Marketing › Material & Labor Calculator',
-                      style: TextStyle(color: Colors.white70, fontSize: 12)),
+                  Text(
+                    'SAARK EXPLORATION PRIVATE LIMITED',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+                  Text(
+                    'Sales & Marketing › Material & Labor Calculator',
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
                 ],
               ),
             ),
@@ -502,11 +530,14 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                         spacing: 12,
                         runSpacing: 12,
                         children: [
-                          const Text('Material & Labor Calculator',
-                              style: TextStyle(
-                                  color: _accent,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700)),
+                          const Text(
+                            'Material & Labor Calculator',
+                            style: TextStyle(
+                              color: _accent,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -514,7 +545,10 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                                 width: 260,
                                 child: _dropdown<String>(
                                   value: 'Customer (0%)',
-                                  items: const ['Customer (0%)', 'Customer A (5%)'],
+                                  items: const [
+                                    'Customer (0%)',
+                                    'Customer A (5%)',
+                                  ],
                                   onChanged: (_) {},
                                 ),
                               ),
@@ -524,17 +558,25 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                                 child: TextField(
                                   controller: _marginCtrl,
                                   keyboardType: TextInputType.number,
-                                  style: const TextStyle(color: _text, fontSize: 13),
+                                  style: const TextStyle(
+                                    color: _text,
+                                    fontSize: 13,
+                                  ),
                                   decoration: _inputDeco(),
                                   onChanged: (_) {},
                                 ),
                               ),
                               const SizedBox(width: 10),
-                              _actionButton('+ Customer',
-                                  onTap: () => _toast('Customer add — coming soon')),
+                              _actionButton(
+                                '+ Customer',
+                                onTap: () =>
+                                    _toast('Customer add — coming soon'),
+                              ),
                               const SizedBox(width: 10),
-                              _actionButton('Price List',
-                                  onTap: () => _toast('Price list — coming soon')),
+                              _actionButton(
+                                'Price List',
+                                onTap: () => _toast('Price list — coming soon'),
+                              ),
                             ],
                           ),
                         ],
@@ -547,7 +589,13 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                           final inputs = _inputsCard();
                           final summary = _summaryCard();
                           if (!wide) {
-                            return Column(children: [inputs, const SizedBox(height: 20), summary]);
+                            return Column(
+                              children: [
+                                inputs,
+                                const SizedBox(height: 20),
+                                summary,
+                              ],
+                            );
                           }
                           return Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -567,13 +615,19 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                         runSpacing: 10,
                         children: [
                           _actionButton('Reset', onTap: _reset),
-                          _actionButton('Download BOM in PDF',
-                              onTap: () => _toast('PDF export — coming soon')),
-                          _actionButton('Download BOM in Excel',
-                              onTap: () => _toast('Excel export — coming soon')),
-                          _actionButton('Calculate BOM',
-                              primary: true,
-                              onTap: _calculating ? () {} : _runBom),
+                          _actionButton(
+                            'Download BOM in PDF',
+                            onTap: () => _toast('PDF export — coming soon'),
+                          ),
+                          _actionButton(
+                            'Download BOM in Excel',
+                            onTap: () => _toast('Excel export — coming soon'),
+                          ),
+                          _actionButton(
+                            'Calculate BOM',
+                            primary: true,
+                            onTap: _calculating ? () {} : _runBom,
+                          ),
                         ],
                       ),
                       if (_calculating)
@@ -584,7 +638,9 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                               width: 28,
                               height: 28,
                               child: CircularProgressIndicator(
-                                  strokeWidth: 2.5, color: _accent),
+                                strokeWidth: 2.5,
+                                color: _accent,
+                              ),
                             ),
                           ),
                         ),
@@ -635,16 +691,24 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _label('Pump HP'),
-                _numberField(_hpCtrl,
-                    formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]),
+                _numberField(
+                  _hpCtrl,
+                  formatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                  ],
+                ),
               ],
             ),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _label('Pump current (FLC)', unit: 'A'),
-                _numberField(_flcCtrl,
-                    formatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))]),
+                _numberField(
+                  _flcCtrl,
+                  formatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                  ],
+                ),
               ],
             ),
             Column(
@@ -694,27 +758,63 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
             ),
           ]),
           _section('Power & Starter', [
-            _dropdownField('Starter type', _starterType, _starterTypes,
-                (v) => _starterType = v!),
-            _dropdownField('Switchgear make', _switchgearMake,
-                _switchgearMakes, (v) => _switchgearMake = v!),
-            _dropdownField('VFD make', _vfdMake, _vfdMakes,
-                (v) => _vfdMake = v!),
-            _dropdownField('Multi-VFD bypass', _multiVfdBypass, _yesNo,
-                (v) => _multiVfdBypass = v!),
+            _dropdownField(
+              'Starter type',
+              _starterType,
+              _starterTypes,
+              (v) => _starterType = v!,
+            ),
+            _dropdownField(
+              'Switchgear make',
+              _switchgearMake,
+              _switchgearMakes,
+              (v) => _switchgearMake = v!,
+            ),
+            _dropdownField(
+              'VFD make',
+              _vfdMake,
+              _vfdMakes,
+              (v) => _vfdMake = v!,
+            ),
+            _dropdownField(
+              'Multi-VFD bypass',
+              _multiVfdBypass,
+              _yesNo,
+              (v) => _multiVfdBypass = v!,
+            ),
           ]),
           _section('Panel Options', [
-            _dropdownField('Panel application', _panelApp, _panelApps,
-                (v) => _panelApp = v!),
-            _dropdownField('Enclosure', _enclosure, _enclosures,
-                (v) => _enclosure = v!),
+            _dropdownField(
+              'Panel application',
+              _panelApp,
+              _panelApps,
+              (v) => _panelApp = v!,
+            ),
+            _dropdownField(
+              'Enclosure',
+              _enclosure,
+              _enclosures,
+              (v) => _enclosure = v!,
+            ),
             _dropdownField('OLR required', _olr, _yesNo, (v) => _olr = v!),
-            _dropdownField('Indicator needed', _indicator, _yesNo,
-                (v) => _indicator = v!),
-            _dropdownField('Thermal protection', _thermal, _yesNo,
-                (v) => _thermal = v!),
-            _dropdownField('Humidity protection', _humidity, _yesNo,
-                (v) => _humidity = v!),
+            _dropdownField(
+              'Indicator needed',
+              _indicator,
+              _yesNo,
+              (v) => _indicator = v!,
+            ),
+            _dropdownField(
+              'Thermal protection',
+              _thermal,
+              _yesNo,
+              (v) => _thermal = v!,
+            ),
+            _dropdownField(
+              'Humidity protection',
+              _humidity,
+              _yesNo,
+              (v) => _humidity = v!,
+            ),
           ]),
           _section('Wiring', [
             Column(
@@ -737,17 +837,17 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     );
   }
 
-  Widget _dropdownField(String label, String value, List<String> items,
-      void Function(String?) onChanged) {
+  Widget _dropdownField(
+    String label,
+    String value,
+    List<String> items,
+    void Function(String?) onChanged,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _label(label),
-        _dropdown<String>(
-          value: value,
-          items: items,
-          onChanged: onChanged,
-        ),
+        _dropdown<String>(value: value, items: items, onChanged: onChanged),
       ],
     );
   }
@@ -757,14 +857,19 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('SAARK EXPLORATION PRIVATE LIMITED',
-              style: TextStyle(
-                  color: _accent,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700)),
+          const Text(
+            'SAARK EXPLORATION PRIVATE LIMITED',
+            style: TextStyle(
+              color: _accent,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
           const SizedBox(height: 4),
-          const Text('Live sizing summary — updates as you type',
-              style: TextStyle(color: _muted, fontSize: 12)),
+          const Text(
+            'Live sizing summary — updates as you type',
+            style: TextStyle(color: _muted, fontSize: 12),
+          ),
           const SizedBox(height: 10),
           _kv('Power', _kwText),
           _kv('Individual pump current', '${_formatNum(_flc)} A'),
@@ -773,14 +878,20 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
           _kv('Controller family', _family),
           _kv('Current basis', _basis),
           if (_bomResult != null) ...[
-            _kvLast('Main incomer',
-                '${(_bomResult!['values'] as Map)['main_incomer_type']}'),
-            _kvLast('Starter & contactors',
-                '${(_bomResult!['values'] as Map)['starter_type']} (${(_bomResult!['values'] as Map)['contactor_count']} Contactors)'),
-            _kvLast('Busbar required',
-                (_bomResult!['values'] as Map)['busbar_required'] == true
-                    ? 'YES'
-                    : 'NO'),
+            _kvLast(
+              'Main incomer',
+              '${(_bomResult!['values'] as Map)['main_incomer_type']}',
+            ),
+            _kvLast(
+              'Starter & contactors',
+              '${(_bomResult!['values'] as Map)['starter_type']} (${(_bomResult!['values'] as Map)['contactor_count']} Contactors)',
+            ),
+            _kvLast(
+              'Busbar required',
+              (_bomResult!['values'] as Map)['busbar_required'] == true
+                  ? 'YES'
+                  : 'NO',
+            ),
             _kvLast('Grand total', _inr(_grandTotal())),
           ] else ...[
             _kvLast('Main incomer', 'from BOM engine'),
@@ -793,7 +904,10 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
             'Controller and current use the same thresholds as the sizing engine. '
             'Incomer, starter, busbar and pricing come from the BOM calculation.',
             style: GoogleFonts.jetBrainsMono(
-                color: _muted, fontSize: 11, height: 1.4),
+              color: _muted,
+              fontSize: 11,
+              height: 1.4,
+            ),
           ),
         ],
       ),
@@ -812,6 +926,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     final material = _num('${_bomResult!['material_total']}', 0);
     final labor = _num('${_bomResult!['labor_cost']}', 0);
     final base = _num('${_bomResult!['grand_total']}', 0);
+    final totalAdjustment = _num('${_bomResult!['total_adjustment']}', 0);
     final margin = _num(_marginCtrl.text, 0);
     final adj = ((base * margin / 100) * 100).round() / 100;
     final grand = ((base + adj) * 100).round() / 100;
@@ -823,14 +938,19 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('BILL OF MATERIALS',
-                  style: TextStyle(
-                      color: _accent,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1)),
-              Text('${bom.length} items',
-                  style: const TextStyle(color: _muted, fontSize: 12)),
+              const Text(
+                'BILL OF MATERIALS',
+                style: TextStyle(
+                  color: _accent,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1,
+                ),
+              ),
+              Text(
+                '${bom.length} items',
+                style: const TextStyle(color: _muted, fontSize: 12),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -861,49 +981,69 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
               decoration: BoxDecoration(
                 color: zebra ? const Color(0xFF1A1B1F) : Colors.transparent,
                 border: const Border(
-                    bottom: BorderSide(color: Color(0xFF24262C))),
+                  bottom: BorderSide(color: Color(0xFF24262C)),
+                ),
               ),
               child: Row(
                 children: [
                   SizedBox(
-                      width: 34,
-                      child: Text('${i + 1}',
-                          style: const TextStyle(
-                              color: _muted, fontSize: 11))),
+                    width: 34,
+                    child: Text(
+                      '${i + 1}',
+                      style: const TextStyle(color: _muted, fontSize: 11),
+                    ),
+                  ),
                   SizedBox(
-                      width: 62,
-                      child: Text('${it['SKU']}',
-                          style: const TextStyle(
-                              color: Color(0xFFD84315),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700))),
+                    width: 62,
+                    child: Text(
+                      '${it['SKU']}',
+                      style: const TextStyle(
+                        color: Color(0xFFD84315),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
                   Expanded(
                     flex: 4,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${it['Item_Name']}',
-                            style: const TextStyle(
-                                color: _text, fontSize: 12)),
                         Text(
-                            '${it['Category']}${it['Make'] != null && '${it['Make']}'.isNotEmpty ? ' • ${it['Make']}' : ''}',
-                            style: const TextStyle(
-                                color: _muted, fontSize: 10)),
+                          '${it['Item_Name']}',
+                          style: const TextStyle(color: _text, fontSize: 12),
+                        ),
+                        Text(
+                          '${it['Category']}${it['Make'] != null && '${it['Make']}'.isNotEmpty ? ' • ${it['Make']}' : ''}',
+                          style: const TextStyle(color: _muted, fontSize: 10),
+                        ),
                       ],
                     ),
                   ),
                   Expanded(
-                      child: Text(_fmtQty(qty),
-                          style: const TextStyle(color: _text, fontSize: 12))),
+                    child: Text(
+                      _fmtQty(qty),
+                      style: const TextStyle(color: _text, fontSize: 12),
+                    ),
+                  ),
                   Expanded(
-                      child: Text(_inr(dp),
-                          style: const TextStyle(color: _text, fontSize: 11))),
+                    child: Text(
+                      _inr(dp),
+                      style: const TextStyle(color: _text, fontSize: 11),
+                    ),
+                  ),
                   Expanded(
-                      child: Text(_inr(qty * dp),
-                          style: const TextStyle(
-                              color: Color(0xFF2E7D32),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700))),
+                    child: Text(
+                      _inr(
+                        it['Amount'] is num ? it['Amount'] as num : qty * dp,
+                      ),
+                      style: const TextStyle(
+                        color: Color(0xFF2E7D32),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             );
@@ -922,11 +1062,38 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
               children: [
                 _finRow('Total Material Cost (DP)', _inr(material)),
                 _finRow('Wiring & Assembly Labor', _inr(labor)),
+                if (totalAdjustment != 0)
+                  _finRow('Manual PDF total adjustment', _inr(totalAdjustment)),
                 _finRow('Base Panel Cost', _inr(base)),
                 if (margin != 0)
                   _finRow('Customer Margin ($margin%)', _inr(adj)),
                 const Divider(color: Color(0xFF6B4A1E), height: 16),
                 _finRow('GRAND TOTAL', _inr(grand), bold: true),
+                const SizedBox(height: 8),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'GRAND TOTAL AMOUNT IN WORDS',
+                    style: TextStyle(
+                      color: _muted,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    amountInWords(grand),
+                    style: const TextStyle(
+                      color: _text,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -935,7 +1102,10 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
             'Incomer: ${values['main_incomer_type']} • Starter: ${values['starter_type']} • '
             'Contactors: ${values['contactor_count']} • Busbar: ${values['busbar_required'] == true ? 'YES' : 'NO'}',
             style: GoogleFonts.jetBrainsMono(
-                color: _muted, fontSize: 11, height: 1.4),
+              color: _muted,
+              fontSize: 11,
+              height: 1.4,
+            ),
           ),
         ],
       ),
@@ -948,16 +1118,22 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label,
-              style: TextStyle(
-                  color: bold ? _accent : _text,
-                  fontSize: bold ? 14 : 12,
-                  fontWeight: bold ? FontWeight.w800 : FontWeight.w500)),
-          Text(value,
-              style: TextStyle(
-                  color: bold ? _accent : _text,
-                  fontSize: bold ? 14 : 12,
-                  fontWeight: bold ? FontWeight.w800 : FontWeight.w600)),
+          Text(
+            label,
+            style: TextStyle(
+              color: bold ? _accent : _text,
+              fontSize: bold ? 14 : 12,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              color: bold ? _accent : _text,
+              fontSize: bold ? 14 : 12,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+            ),
+          ),
         ],
       ),
     );
@@ -970,6 +1146,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
 }
 
 const _hStyle = TextStyle(
-    color: Color(0xFF9A9CA6),
-    fontSize: 10,
-    fontWeight: FontWeight.w700);
+  color: Color(0xFF9A9CA6),
+  fontSize: 10,
+  fontWeight: FontWeight.w700,
+);

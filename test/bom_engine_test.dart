@@ -10,22 +10,22 @@ void main() {
   late List<Map<String, dynamic>> catalog;
 
   Map<String, dynamic> sampleInputs() => {
-        'product_type': 'HYPN',
-        'pump_model': 'Submersible Pump',
-        'switchgear_make': 'Schneider',
-        'panel_application': 'DOMESTIC',
-        'vfd_make': 'Delta',
-        'phase': '3PH',
-        'pump_current': '40',
-        'pump_hp': '20',
-        'num_pumps': '3',
-        'starter_type': 'STARDELTA',
-        'num_vfd': '3',
-        'multivfd_bypass': 'NO',
-        'olr_required': 'NO',
-        'indicator_required': 'NO',
-        'panel_type': 'INDOOR',
-      };
+    'product_type': 'HYPN',
+    'pump_model': 'Submersible Pump',
+    'switchgear_make': 'Schneider',
+    'panel_application': 'DOMESTIC',
+    'vfd_make': 'Delta',
+    'phase': '3PH',
+    'pump_current': '40',
+    'pump_hp': '20',
+    'num_pumps': '3',
+    'starter_type': 'STARDELTA',
+    'num_vfd': '3',
+    'multivfd_bypass': 'NO',
+    'olr_required': 'NO',
+    'indicator_required': 'NO',
+    'panel_type': 'INDOOR',
+  };
 
   setUpAll(() {
     final raw = File('assets/material_catalog.json').readAsStringSync();
@@ -61,12 +61,16 @@ void main() {
   });
 
   test('automatic starter selects from hp', () {
-    final low = calculateWorkbookValues(sampleInputs()
-      ..['pump_hp'] = '5'
-      ..['starter_type'] = 'Automatic Selector');
-    final high = calculateWorkbookValues(sampleInputs()
-      ..['pump_hp'] = '20'
-      ..['starter_type'] = 'Automatic Selector');
+    final low = calculateWorkbookValues(
+      sampleInputs()
+        ..['pump_hp'] = '5'
+        ..['starter_type'] = 'Automatic Selector',
+    );
+    final high = calculateWorkbookValues(
+      sampleInputs()
+        ..['pump_hp'] = '20'
+        ..['starter_type'] = 'Automatic Selector',
+    );
     expect(low['starter_type'], 'DOL');
     expect(high['starter_type'], 'STARDELTA');
   });
@@ -96,8 +100,7 @@ void main() {
     final bom = buildWorkbookBom(inputs, v, mockCatalog);
     final wireLines = {
       for (final it in bom)
-        if (['RED-IN', 'BLACK-IN', 'RED-OUT', 'BLACK-OUT']
-            .contains(it['SKU']))
+        if (['RED-IN', 'BLACK-IN', 'RED-OUT', 'BLACK-OUT'].contains(it['SKU']))
           '${it['SKU']}': it['Qty'],
     };
     expect(v['input_wire_per_conductor'], 2.5);
@@ -121,7 +124,7 @@ void main() {
     final bom = buildWorkbookBom(inputs, values, catalog);
     final skuQty = {for (final it in bom) '${it['SKU']}': it['Qty']};
 
-    expect(skuQty['4'], 1);
+    expect(skuQty['5'], 1);
     expect(skuQty['15'], 1);
     expect(skuQty['17'], 1);
     expect(skuQty['31'], 1);
@@ -132,7 +135,7 @@ void main() {
     expect(skuQty['349'], 14);
     expect(skuQty['20'], 3);
 
-    final controller = bom.firstWhere((it) => '${it['SKU']}' == '4');
+    final controller = bom.firstWhere((it) => '${it['SKU']}' == '5');
     for (final f in [
       'Category',
       'make',
@@ -148,8 +151,36 @@ void main() {
       expect(controller.containsKey(f), isTrue, reason: 'missing $f');
     }
     expect(controller['Unit'], 'Nos');
-    expect(double.parse('${controller['List Price']}'), 70000);
+    expect(double.parse('${controller['List Price']}'), 80000);
     expect(double.parse('${controller['DP Discount']}'), 50);
+  });
+
+  test('selects controller by total pump HP and VFD count', () {
+    final cases = [
+      (pumpHp: '2', pumpCount: '2', vfdCount: '1', sku: '2'),
+      (pumpHp: '1.5', pumpCount: '2', vfdCount: '1', sku: '1'),
+      (pumpHp: '7.5', pumpCount: '2', vfdCount: '2', sku: '4'),
+      (pumpHp: '12.5', pumpCount: '2', vfdCount: '2', sku: '5'),
+    ];
+
+    for (final c in cases) {
+      final inputs = sampleInputs()
+        ..['pump_hp'] = c.pumpHp
+        ..['num_pumps'] = c.pumpCount
+        ..['num_vfd'] = c.vfdCount;
+      final values = calculateWorkbookValues(inputs);
+      final bom = buildWorkbookBom(inputs, values, catalog);
+      final controller = bom.firstWhere(
+        (item) => item['Category'] == 'Controller',
+      );
+
+      expect(
+        controller['SKU'],
+        c.sku,
+        reason:
+            '${c.pumpCount} pumps × ${c.pumpHp} HP with ${c.vfdCount} VFD(s)',
+      );
+    }
   });
 
   test('olr automatic selector not treated as yes', () {
@@ -196,8 +227,9 @@ void main() {
       ..['num_vfd'] = '0';
     final v = calculateWorkbookValues(inputs);
     final bom = buildWorkbookBom(inputs, v, catalog);
-    final ctsItems =
-        bom.where((it) => '${it['Item_Name']}'.contains('CTS 6U')).toList();
+    final ctsItems = bom
+        .where((it) => '${it['Item_Name']}'.contains('CTS 6U'))
+        .toList();
     expect(ctsItems.length, 3);
     for (final cts in ctsItems) {
       expect(cts['Qty'], 3.0);
@@ -223,8 +255,9 @@ void main() {
       ..['num_vfd'] = '0';
     final v = calculateWorkbookValues(inputs);
     final bom = buildWorkbookBom(inputs, v, catalog);
-    final ctsItems =
-        bom.where((it) => '${it['Item_Name']}'.contains('CTS 6U')).toList();
+    final ctsItems = bom
+        .where((it) => '${it['Item_Name']}'.contains('CTS 6U'))
+        .toList();
     expect(ctsItems, isNotEmpty);
   });
 }

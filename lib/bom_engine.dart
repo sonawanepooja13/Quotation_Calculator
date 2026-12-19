@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart' show rootBundle;
 
+import 'manual_pdf_reference.dart';
+
 /// BOM engine — Dart port of `auto_panel_calculator.py` from the ERP desktop
 /// app, which mirrors the "vikas calculation" worksheet formulas and selects
 /// materials from the FINAL UPDATE SHEET PRICE catalog.
@@ -47,6 +49,22 @@ double _num(dynamic v, [double def = 0]) {
 }
 
 int _int(dynamic v, [int def = 0]) => _num(v, def.toDouble()).round();
+
+String hmiControllerSkuFor({
+  required num pumpHp,
+  required int pumpCount,
+  required int vfdCount,
+}) {
+  if (pumpHp <= 0 || pumpCount < 1 || vfdCount < 1) {
+    throw ArgumentError('HMI selection requires positive HP, pumps, and VFDs.');
+  }
+
+  final totalPumpHp = pumpHp * pumpCount;
+  if (vfdCount == 1) return totalPumpHp <= 3 ? '1' : '2';
+  if (totalPumpHp < 15) return '3';
+  if (totalPumpHp < 25) return '4';
+  return '5';
+}
 
 String _str(Map<String, dynamic> inputs, String key, [String def = '']) {
   final v = inputs[key];
@@ -492,19 +510,20 @@ List<Map<String, dynamic>> buildWorkbookBom(
   final breakingCapacity =
       _str(inputs, 'breaking_capacity', '25KA').trim();
 
-  String? hpBand;
   if (controller == 'HMI') {
-    if (pumpCount == 1) {
-      hpBand = pumpHp <= 3
-          ? 'HMI FOR LESS THAN 3 HP SVFD'
-          : 'HMI FOR GRETER THAN 3 HP SVFD';
-    } else {
-      hpBand = pumpHp <= 10
-          ? 'HMI FOR LESS THAN 10 HP MVFD'
-          : pumpHp <= 25
-              ? 'HMI FOR GRETER THAN 10 HP MVFD'
-              : 'HMI FOR GRETER THAN 25 HP MVFD';
-    }
+    final controllerSku = hmiControllerSkuFor(
+      pumpHp: pumpHp,
+      pumpCount: pumpCount,
+      vfdCount: vfdCount,
+    );
+    final hpBand = switch (controllerSku) {
+      '1' => 'HMI FOR LESS THAN 3 HP SVFD',
+      '2' => 'HMI FOR GRETER THAN 3 HP SVFD',
+      '3' => 'HMI FOR LESS THAN 10 HP MVFD',
+      '4' => 'HMI FOR GRETER THAN 10 HP MVFD',
+      '5' => 'HMI FOR GRETER THAN 25 HP MVFD',
+      _ => throw StateError('Unsupported HMI controller SKU: $controllerSku'),
+    };
     final controllerRow = _selectCatalogRow(catalog, ['Controller'],
         terms: ['HMI'], make: 'SAARK', exactSubcategory: hpBand);
     add('HMI controller', ['Controller'], 1, row: controllerRow);
@@ -726,20 +745,37 @@ double _pyRound2(double v) {
 Map<String, dynamic> calculateBom(
     Map<String, dynamic> inputs, List<Map<String, dynamic>> catalog) {
   final values = calculateWorkbookValues(inputs);
-  final lines = buildWorkbookBom(inputs, values, catalog);
+var manualReferencePriceCount = 0;
+final lines = buildWorkbookBom(inputs, values, catalog).map((line) {
+  final manualPrice =
+      manualPdfUnitPriceForItemName('${line['Item_Name']}');
+  if (manualPrice == null) return line;
+
+  manualReferencePriceCount++;
+  return {
+    ...line,
+    'DP': manualPrice,
+    'Price Source': 'Manual PDF reference',
+  };
+}).toList(growable: false);
   var materialTotal = 0.0;
   for (final l in lines) {
-    materialTotal += _num(l['Qty']) * _num(l['DP']);
+    materialTotal +=
+        l['Amount'] == null ? _num(l['Qty']) * _num(l['DP']) : _num(l['Amount']);
   }
   materialTotal = _pyRound2(materialTotal);
-  final labor = _num(values['labor_cost']);
-  final grand = _pyRound2(materialTotal + labor);
+final labor = _num(values['labor_cost']);
+final grand = _pyRound2(materialTotal + labor);
   return {
     'values': values,
     'bom': lines,
     'material_total': materialTotal,
     'labor_cost': labor,
     'grand_total': grand,
+  'price_source': manualReferencePriceCount > 0
+      ? 'manual_pdf_reference_with_catalog_fallback'
+      : 'material_catalog',
+  'total_adjustment': 0,
   };
 }
 
