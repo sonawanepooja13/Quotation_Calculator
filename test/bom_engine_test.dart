@@ -398,4 +398,115 @@ void main() {
         .toList();
     expect(ctsItems, isNotEmpty);
   });
+
+  test('incomer and busbar formula boundaries', () {
+    for (final current in ['63', '64', '100', '101']) {
+      for (final app in ['DOMESTIC', 'INDUSTRIAL']) {
+        final inputs = sampleInputs()
+          ..['pump_current'] = current
+          ..['num_pumps'] = '1'
+          ..['num_vfd'] = '0'
+          ..['panel_application'] = app;
+        final values = calculateWorkbookValues(inputs);
+        final total = num.tryParse(current)!.toDouble();
+
+        if (total <= 63) {
+          expect(values['main_incomer_type'], app == 'DOMESTIC'
+              ? 'NOT REQUIRED'
+              : 'NOT REQUIRED');
+        } else {
+          expect(values['main_incomer_type'], app == 'DOMESTIC'
+              ? 'THREE POLE MCCB'
+              : 'FOUR POLE MCCB');
+        }
+        expect(values['busbar_required'], total > 100);
+      }
+    }
+  });
+
+  test('wire size boundaries follow workbook ladder', () {
+    final cases = <(num current, num? size)>[
+      (22, 2.5),
+      (23, 4),
+      (30, 4),
+      (31, 6),
+      (44, 6),
+      (45, 10),
+      (55, 10),
+      (56, 16),
+      (95, 25),
+      (96, 35),
+      (500, 300),
+      (501, null),
+    ];
+
+    for (final c in cases) {
+      final size = wireSizeForCurrent(c.$1);
+      if (c.$2 == null) {
+        expect(size, isNull);
+      } else {
+        expect(size, c.$2, reason: '${c.$1}A');
+      }
+    }
+  });
+
+  test('CTS model boundaries', () {
+    for (final c in [
+      (current: 41, model: '6U'),
+      (current: 42, model: '10U'),
+      (current: 57, model: '10U'),
+      (current: 58, model: '16U'),
+      (current: 76, model: '16U'),
+      (current: 77, model: 'CBB'),
+    ]) {
+      final inputs = sampleInputs()
+        ..['pump_current'] = c.current.toString()
+        ..['num_pumps'] = '2'
+        ..['num_vfd'] = '0'
+        ..['starter_type'] = 'DOL';
+      final values = calculateWorkbookValues(inputs);
+      final bom = buildWorkbookBom(inputs, values, catalog);
+      final terminalNames = bom
+          .where((line) => line['Category'] == 'Terminal')
+          .map((line) => '${line['Item_Name']}')
+          .join(' ');
+      if (c.model == 'CBB') {
+        expect(terminalNames, isNot(contains('CTS 6U')));
+      } else {
+        expect(terminalNames, contains(c.model), reason: '${c.current}A');
+      }
+    }
+  });
+
+  test('industrial OLR and SPP follow contactor branch', () {
+    for (final starter in ['DOL', 'STARDELTA']) {
+      final inputs = sampleInputs()
+        ..['pump_current'] = '40'
+        ..['num_pumps'] = '3'
+        ..['num_vfd'] = '0'
+        ..['panel_application'] = 'INDUSTRIAL'
+        ..['starter_type'] = starter
+        ..['olr_required'] = 'YES';
+      final values = calculateWorkbookValues(inputs);
+      expect(values['contactor_count'], starter == 'DOL' ? 3 : 9);
+      expect(values['olr_count'], 3);
+      expect(values['spp_count'], 1);
+      expect(values['timer_count'], starter == 'STARDELTA' ? 3 : 0);
+    }
+  });
+
+  test('HMI bypass and VFD quantities follow workbook branches', () {
+    final bypass = calculateWorkbookValues(sampleInputs()
+      ..['num_pumps'] = '3'
+      ..['num_vfd'] = '3'
+      ..['multivfd_bypass'] = 'NO');
+    expect(bypass['contactor_count'], 0);
+
+    final direct = calculateWorkbookValues(sampleInputs()
+      ..['num_pumps'] = '3'
+      ..['num_vfd'] = '1'
+      ..['starter_type'] = 'DOL'
+      ..['multivfd_bypass'] = 'NO');
+    expect(direct['contactor_count'], 6);
+  });
 }
