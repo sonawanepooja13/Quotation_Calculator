@@ -321,14 +321,16 @@ void main() {
     expect(metalBox['SKU'], '533');
   });
 
-  test('olr automatic selector not treated as yes', () {
+  test('OLR automatic selector follows workbook in industrial panels', () {
     final inputs = sampleInputs()
       ..['num_vfd'] = '0'
+      ..['num_pumps'] = '3'
+      ..['starter_type'] = 'DOL'
       ..['panel_application'] = 'INDUSTRIAL'
       ..['olr_required'] = 'Automatic Selector';
     final v = calculateWorkbookValues(inputs);
-    expect(v['olr_count'], 0);
-    expect(v['spp_count'], 0);
+    expect(v['olr_count'], 3);
+    expect(v['spp_count'], 1);
   });
 
   test('configurable input wire length', () {
@@ -492,6 +494,88 @@ void main() {
       expect(values['olr_count'], 3);
       expect(values['spp_count'], 1);
       expect(values['timer_count'], starter == 'STARDELTA' ? 3 : 0);
+    }
+  });
+
+  test('OLR YES and automatic selector matrix follows workbook', () {
+    for (final olr in ['NO', 'YES', 'AUTOMATIC SELECTOR']) {
+      for (final app in ['DOMESTIC', 'INDUSTRIAL']) {
+        final inputs = sampleInputs()
+          ..['panel_application'] = app
+          ..['olr_required'] = olr
+          ..['num_pumps'] = '3'
+          ..['num_vfd'] = '0'
+          ..['starter_type'] = 'DOL';
+        final values = calculateWorkbookValues(inputs);
+        final required = app == 'INDUSTRIAL' &&
+            (olr == 'YES' || olr == 'AUTOMATIC SELECTOR');
+        expect(values['olr_count'], required ? 3 : 0,
+            reason: 'app=$app olr=$olr');
+        expect(values['spp_count'], required ? 1 : 0,
+            reason: 'app=$app olr=$olr');
+      }
+    }
+
+    final hmi = calculateWorkbookValues(sampleInputs()
+      ..['num_vfd'] = '1'
+      ..['olr_required'] = 'NO');
+    expect(hmi['relay_card'], 'HMI RELAY CARD');
+
+    final hmiBom = buildWorkbookBom(
+      sampleInputs()
+        ..['num_vfd'] = '1'
+        ..['olr_required'] = 'NO',
+      hmi,
+      catalog,
+    );
+    final relayCard = hmiBom.firstWhere((line) =>
+        '${line['Item_Name']}'.contains('RELAY CARD'));
+    expect(relayCard['Qty'], 1);
+    expect(relayCard['DP'], greaterThan(0));
+
+    final olrInputs = sampleInputs()
+      ..['num_pumps'] = '3'
+      ..['num_vfd'] = '0'
+      ..['starter_type'] = 'DOL'
+      ..['panel_application'] = 'INDUSTRIAL'
+      ..['olr_required'] = 'YES';
+    final olrValues = calculateWorkbookValues(olrInputs);
+    final olrBom = buildWorkbookBom(olrInputs, olrValues, catalog);
+    final olrLine = olrBom.firstWhere((line) => line['Category'] == 'OLR');
+    final sppLine = olrBom.firstWhere((line) => line['Category'] == 'SPP');
+    expect(olrLine['Qty'], 3);
+    expect(olrLine['DP'], greaterThan(0));
+    expect(sppLine['Qty'], 1);
+    expect(sppLine['DP'], greaterThan(0));
+  });
+
+  test('DLC thermal and humidity protection select thermal controller', () {
+    for (final thermal in ['NO', 'YES']) {
+      for (final humidity in ['NO', 'YES']) {
+        final inputs = sampleInputs()
+          ..['num_vfd'] = '0'
+          ..['thermal_protection'] = thermal
+          ..['humidity_protection'] = humidity;
+        final values = calculateWorkbookValues(inputs);
+        final bom = buildWorkbookBom(inputs, values, catalog);
+        final controller = bom.firstWhere((line) => line['Category'] == 'Controller');
+        if (thermal == 'YES' || humidity == 'YES') {
+          expect(controller['SKU'], '11');
+        } else {
+          expect(controller['SKU'], '9');
+        }
+      }
+    }
+
+    for (final product in ['DEWATERING']) {
+      final inputs = sampleInputs()
+        ..['product_type'] = product
+        ..['num_vfd'] = '0'
+        ..['thermal_protection'] = 'NO'
+        ..['humidity_protection'] = 'NO';
+      final values = calculateWorkbookValues(inputs);
+      final bom = buildWorkbookBom(inputs, values, catalog);
+      expect(bom.firstWhere((line) => line['Category'] == 'Controller')['SKU'], '10');
     }
   });
 

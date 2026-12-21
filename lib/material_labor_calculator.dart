@@ -80,6 +80,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   static const _switchgearMakes = ['Schneider', 'L&T', 'Siemens'];
   static const _vfdMakes = ['Delta', 'Danfoss', 'Schneider Electric'];
   static const _yesNo = ['NO', 'YES'];
+  static const _olrOptions = ['NO', 'YES', 'AUTOMATIC SELECTOR'];
   static const _panelApps = ['DOMESTIC', 'INDUSTRIAL'];
   static const _enclosures = ['INDOOR', 'OUTDOOR', 'RITTAL'];
 
@@ -261,7 +262,8 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   Widget _label(String text, {String? unit}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(text, style: const TextStyle(color: _muted, fontSize: 12)),
           if (unit != null)
@@ -598,8 +600,12 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                       ],
                     );
                   }
-                  return const Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  return const Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    runAlignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 4,
                     children: [
                       Text(
                         'SAARK EXPLORATION PRIVATE LIMITED',
@@ -898,7 +904,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
               _enclosures,
               (v) => _enclosure = v!,
             ),
-            _dropdownField('OLR required', _olr, _yesNo, (v) => _olr = v!),
+            _dropdownField('OLR required', _olr, _olrOptions, (v) => _olr = v!),
             _dropdownField(
               'Indicator needed',
               _indicator,

@@ -85,6 +85,7 @@ Map<String, dynamic> calculateWorkbookValues(Map<String, dynamic> inputs) {
   final numVfd = _int(inputs['num_vfd'], 0);
   final multivfdBypass = _str(inputs, 'multivfd_bypass', 'NO').toUpperCase();
   final olrInput = _str(inputs, 'olr_required', 'NO').toUpperCase();
+  final olrRequired = olrInput == 'YES' || olrInput == 'AUTOMATIC SELECTOR';
   final indicatorRequired = _isYes(inputs['indicator_required'] ?? 'NO');
 
   if (numPumps < 1) throw ArgumentError('Number of pumps must be at least 1.');
@@ -113,7 +114,7 @@ Map<String, dynamic> calculateWorkbookValues(Map<String, dynamic> inputs) {
 
   final controller = numVfd > 0 ? 'HMI' : 'DLC';
   final powerSupply = '$controller POWER SUPPLY';
-  final relayCard = _isYes(olrInput) ? 'HMI RELAY CARD' : '';
+  final relayCard = controller == 'HMI' ? 'HMI RELAY CARD' : '';
   final isolatorType = controller;
 
   String mainIncomerType = '';
@@ -151,7 +152,7 @@ Map<String, dynamic> calculateWorkbookValues(Map<String, dynamic> inputs) {
 
   final olrCount = (contactorCount > 0 &&
           panelApp == 'INDUSTRIAL' &&
-          _isYes(olrInput))
+          olrRequired)
       ? numPumps
       : 0;
   final sppCount = olrCount > 0 ? 1 : 0;

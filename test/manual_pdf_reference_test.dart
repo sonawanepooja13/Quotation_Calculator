@@ -55,7 +55,7 @@ void main() {
 
   test('uses the DLC 2-pump 3-HP PDF reference prices', () {
     final result = calculateBom({
-      'product_type': 'DEWATRING',
+      'product_type': 'HYPN',
       'pump_model': 'Submersible Pump',
       'switchgear_make': 'Schneider',
       'panel_application': 'DOMESTIC',
