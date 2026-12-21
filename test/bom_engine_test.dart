@@ -69,6 +69,7 @@ void main() {
 
   test('auto controller follows workbook pump-count and HP bands', () {
     expect(hmiControllerSkuFor(pumpHp: 3, pumpCount: 1, vfdCount: 1), '1');
+    expect(hmiControllerSkuFor(pumpHp: 2, pumpCount: 2, vfdCount: 1), '3');
     expect(hmiControllerSkuFor(pumpHp: 4, pumpCount: 1, vfdCount: 1), '2');
     expect(hmiControllerSkuFor(pumpHp: 10, pumpCount: 2, vfdCount: 2), '3');
     expect(hmiControllerSkuFor(pumpHp: 15, pumpCount: 2, vfdCount: 2), '4');
@@ -609,6 +610,80 @@ void main() {
     final lugSkus = {for (final line in lugLines) '${line['SKU']}': line};
     expect(lugSkus['440']?['Qty'], 11);
     expect(lugSkus['441']?['Qty'], 5);
+  });
+
+  test('complete derived-value formula matrix matches workbook', () {
+    for (final pump in ['Submersible Pump', 'Vertical Inline Pump', 'Booster Pump', 'Horizontal Pump']) {
+      for (final phase in ['3PH', '1PH']) {
+        for (final pumpHp in [2.0, 7.5, 10.0, 25.0, 30.0]) {
+          for (final pumps in [1, 2, 3, 4, 6]) {
+            final inputs = sampleInputs()
+              ..['pump_model'] = pump
+              ..['phase'] = phase
+              ..['pump_hp'] = pumpHp.toString()
+              ..['num_pumps'] = pumps
+              ..['pump_current'] = ''
+              ..['num_vfd'] = '0'
+              ..['starter_type'] = 'Automatic Selector';
+            final values = calculateWorkbookValues(inputs);
+
+            final factor = ['vertical inline pump', 'horizontal pump', 'booster pump']
+                    .contains(pump.toLowerCase())
+                ? 1.5
+                : 2.0;
+            expect(values['individual_pump_current'], pumpHp * factor,
+                reason: '$pump $pumpHp HP $pumps pumps $phase');
+            expect(values['total_current'], pumpHp * factor * pumps,
+                reason: '$pump $pumpHp HP $pumps pumps $phase');
+
+            final starter = pumpHp > 7.5 ? 'STARDELTA' : 'DOL';
+            expect(values['starter_type'], starter);
+            expect(values['contactor_count'], pumps * (starter == 'STARDELTA' ? 3 : 1));
+            expect(values['timer_count'], starter == 'STARDELTA' ? pumps : 0);
+            expect(values['output_cts_count'], pumps * (starter == 'DOL' ? 3 : 6));
+          }
+        }
+      }
+    }
+  });
+
+  test('HMI controller and bypass formula matrix matches workbook', () {
+    for (final pumps in [1, 2, 3, 4, 6]) {
+      for (final vfds in [1, 2, 3]) {
+        if (vfds > pumps) continue;
+        if (pumps == 1 && vfds > 1) continue;
+        for (final hp in [2.0, 3.0, 4.0, 10.0, 15.0, 25.0, 30.0]) {
+          for (final bypass in ['NO', 'YES']) {
+            final inputs = sampleInputs()
+              ..['pump_hp'] = hp.toString()
+              ..['num_pumps'] = pumps
+              ..['num_vfd'] = vfds
+              ..['starter_type'] = hp > 7.5 ? 'STARDELTA' : 'DOL'
+              ..['multivfd_bypass'] = bypass;
+            final values = calculateWorkbookValues(inputs);
+
+            expect(values['controller_type'], 'HMI');
+            final expectedSku = vfds == 1 && pumps == 1
+                ? (hp <= 3 ? '1' : '2')
+                : (hp <= 10 ? '3' : hp <= 25 ? '4' : '5');
+            expect(hmiControllerSkuFor(
+              pumpHp: hp,
+              pumpCount: pumps,
+              vfdCount: vfds,
+            ), expectedSku,
+                reason: 'pumps=$pumps vfds=$vfds hp=$hp bypass=$bypass');
+
+            final contactors = vfds > 1 && bypass == 'NO'
+                ? 0
+                : pumps * (hp > 7.5 ? 5 : 2);
+            expect(values['contactor_count'], contactors,
+                reason: '$pumps pumps $vfds VFDs $hp HP bypass=$bypass');
+            expect(values['fan_count'], vfds == 1 ? 1 : 2);
+            expect(values['air_filter_count'], vfds == 1 ? 2 : 4);
+          }
+        }
+      }
+    }
   });
 
   test('HMI bypass and VFD quantities follow workbook branches', () {

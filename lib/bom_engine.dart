@@ -58,7 +58,12 @@ String hmiControllerSkuFor({
     throw ArgumentError('HMI selection requires positive HP, pumps, and VFDs.');
   }
 
-  if (pumpCount == 1) return pumpHp <= 3 ? '1' : '2';
+  if (vfdCount == 1 && pumpCount == 1) return pumpHp <= 3 ? '1' : '2';
+  if (vfdCount == 1) {
+    if (pumpHp <= 10) return '3';
+    if (pumpHp <= 25) return '4';
+    return '5';
+  }
   if (pumpHp <= 10) return '3';
   if (pumpHp <= 25) return '4';
   return '5';
