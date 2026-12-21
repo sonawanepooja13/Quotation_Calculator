@@ -258,26 +258,54 @@ void main() {
     expect(hmi['controller_type'], 'HMI');
   });
 
-  test('known missing catalog selections are reported instead of invented', () {
-    final dlcInputs = sampleInputs()
-      ..['pump_hp'] = '3'
-      ..['pump_current'] = '6'
-      ..['num_pumps'] = '2'
-      ..['num_vfd'] = '0';
-    final dlcValues = calculateWorkbookValues(dlcInputs);
-    final dlcBom = buildWorkbookBom(dlcInputs, dlcValues, catalog);
-    final dlcMissing = dlcBom.where((item) => item['SKU'] == 'NOT FOUND').toList();
-    expect(dlcMissing.every((item) => item['Price unavailable'] == null), isTrue);
+  test('full DLC and HMI material-selection matrix has no invented rows', () {
+    final missing = <String>[];
 
-    final hmiInputs = sampleInputs()
-      ..['pump_hp'] = '12'
-      ..['pump_current'] = '24'
-      ..['num_pumps'] = '2'
-      ..['num_vfd'] = '2';
-    final hmiValues = calculateWorkbookValues(hmiInputs);
-    final hmiBom = buildWorkbookBom(hmiInputs, hmiValues, catalog);
-    final hmiMissing = hmiBom.where((item) => item['SKU'] == 'NOT FOUND').toList();
-    expect(hmiMissing.every((item) => item['Price unavailable'] == null), isTrue);
+    for (final pumps in [1, 2, 3, 4, 5, 6]) {
+      for (final phase in ['3PH', '1PH']) {
+        for (final starter in ['DOL', 'STARDELTA']) {
+          final dlcInputs = sampleInputs()
+            ..['pump_hp'] = '20'
+            ..['pump_current'] = '40'
+            ..['num_pumps'] = pumps
+            ..['num_vfd'] = '0'
+            ..['phase'] = phase
+            ..['starter_type'] = starter
+            ..['panel_application'] = 'INDUSTRIAL'
+            ..['olr_required'] = 'YES';
+          final dlcValues = calculateWorkbookValues(dlcInputs);
+          final dlcBom = buildWorkbookBom(dlcInputs, dlcValues, catalog);
+          for (final line in dlcBom) {
+            if (line['SKU'] == 'NOT FOUND') {
+              missing.add('DLC pumps=$pumps phase=$phase starter=$starter: '
+                  '${line['Item_Name']}');
+            }
+          }
+
+          final vfdCount = pumps == 1 ? 1 : pumps >= 3 ? 3 : 2;
+          final hmiInputs = sampleInputs()
+            ..['pump_hp'] = '20'
+            ..['pump_current'] = '40'
+            ..['num_pumps'] = pumps
+            ..['num_vfd'] = vfdCount
+            ..['phase'] = phase
+            ..['starter_type'] = starter
+            ..['panel_application'] = 'INDUSTRIAL'
+            ..['olr_required'] = 'YES'
+            ..['multivfd_bypass'] = 'NO';
+          final hmiValues = calculateWorkbookValues(hmiInputs);
+          final hmiBom = buildWorkbookBom(hmiInputs, hmiValues, catalog);
+          for (final line in hmiBom) {
+            if (line['SKU'] == 'NOT FOUND') {
+              missing.add('HMI pumps=$pumps vfds=$vfdCount phase=$phase '
+                  'starter=$starter: ${line['Item_Name']}');
+            }
+          }
+        }
+      }
+    }
+
+    expect(missing, isEmpty, reason: missing.join('\n'));
   });
 
   test('DLC 2-pump BOM includes the matching metal box', () {

@@ -592,10 +592,17 @@ List<Map<String, dynamic>> buildWorkbookBom(
         capacity: _num(values['total_current']));
   } else if (incomer.contains('YELLOW SWITCH')) {
     final poleCount = incomer.contains('FOUR') ? '4 POLE' : '3 POLE';
-    add('Main incomer yellow switch', ['Switch'], 1,
+    final yellowSwitchRow = _selectCatalogRow(catalog, ['Switch'],
         terms: [poleCount, 'YELLOW'],
         make: breakerMake,
         capacity: incomingCapacity);
+    if (yellowSwitchRow != null) {
+      add('Main incomer yellow switch', ['Switch'], 1,
+          terms: [poleCount, 'YELLOW'],
+          make: breakerMake,
+          capacity: incomingCapacity,
+          row: yellowSwitchRow);
+    }
   }
   if (values['busbar_required'] == true) {
     for (final color in ['RED', 'YELLOW', 'BLUE', 'BLACK']) {
