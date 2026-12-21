@@ -579,6 +579,38 @@ void main() {
     }
   });
 
+  test('HMI includes door limit switch and tube light, DLC excludes them', () {
+    final hmiInputs = sampleInputs()..['num_vfd'] = '1';
+    final hmiValues = calculateWorkbookValues(hmiInputs);
+    final hmiBom = buildWorkbookBom(hmiInputs, hmiValues, catalog);
+    expect(hmiBom.any((line) => '${line['Item_Name']}'.contains('DOOR LIMIT SWITCH')), isTrue);
+    expect(hmiBom.any((line) => '${line['Item_Name']}'.contains('TUBE LIGHT')), isTrue);
+
+    final dlcInputs = sampleInputs()..['num_vfd'] = '0';
+    final dlcValues = calculateWorkbookValues(dlcInputs);
+    final dlcBom = buildWorkbookBom(dlcInputs, dlcValues, catalog);
+    expect(dlcBom.any((line) => '${line['Item_Name']}'.contains('DOOR LIMIT SWITCH')), isFalse);
+    expect(dlcBom.any((line) => '${line['Item_Name']}'.contains('TUBE LIGHT')), isFalse);
+  });
+
+  test('input lugs follow workbook 70/30 single-twin split', () {
+    final inputs = sampleInputs()
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '0'
+      ..['starter_type'] = 'DOL'
+      ..['pump_current'] = '6';
+    final values = calculateWorkbookValues(inputs);
+    final bom = buildWorkbookBom(inputs, values, catalog);
+    final lugLines = bom
+        .where((line) => '${line['Category']}'.toLowerCase() == 'lugs')
+        .toList();
+    final lugNames = lugLines.map((line) => '${line['Item_Name']}').toList();
+    expect(lugNames.join(','), contains('2.5'), reason: lugNames.join(','));
+    final lugSkus = {for (final line in lugLines) '${line['SKU']}': line};
+    expect(lugSkus['440']?['Qty'], 11);
+    expect(lugSkus['441']?['Qty'], 5);
+  });
+
   test('HMI bypass and VFD quantities follow workbook branches', () {
     final bypass = calculateWorkbookValues(sampleInputs()
       ..['num_pumps'] = '3'

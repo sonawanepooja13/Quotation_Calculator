@@ -570,6 +570,10 @@ List<Map<String, dynamic>> buildWorkbookBom(
   if (controller == 'HMI') {
     add('RELAY CARD FOR MANUAL PROTECTION', ['Switch'], 1,
         terms: ['RELAY CARD'], make: 'SAARK');
+    add('DOOR LIMIT SWITCH 1NO 1NC', ['Switch'], 1,
+        terms: ['DOOR LIMIT']);
+    add('TUBE LIGHT 1 FEET', ['Tube'], 1,
+        terms: ['LIGHT']);
   }
   if (controller == 'HMI' && vfdCount > 1) {
     add('Multi-VFD isolator', ['ISOLATOR'], 1,
@@ -671,8 +675,22 @@ List<Map<String, dynamic>> buildWorkbookBom(
       make: '${prefs['air_filter_make']}');
   add('Fan', ['Fan'], _num(values['fan_count']),
       make: '${prefs['fan_make']}');
-  add('Input lugs', ['Lugs'], _num(values['input_lug_count']),
-      make: _str(inputs, 'lug_make', 'S'));
+  final inputLugCount = _num(values['input_lug_count']);
+  if (inputLugCount > 0) {
+    final singleLugCount = inputLugCount * 0.7;
+    final singleQty = singleLugCount.roundToDouble();
+    final twinQty = inputLugCount - singleQty;
+    add('Input lugs single', ['Lugs'], singleQty,
+        terms: ['SINGLE'],
+        make: _str(inputs, 'lug_make', 'S'),
+        capacity: outputWireSize,
+        subcategory: _fmtNum(outputWireSize));
+    add('Input lugs twin', ['Lugs'], twinQty,
+        terms: ['TWIN'],
+        make: _str(inputs, 'lug_make', 'S'),
+        capacity: outputWireSize,
+        subcategory: _fmtNum(outputWireSize));
+  }
 
   // CTS per color (Excel AV5 logic)
   final individualCurrent = _num(values['individual_pump_current']);

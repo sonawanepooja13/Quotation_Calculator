@@ -1,3 +1,5 @@
+import 'package:excel/excel.dart' hide Border;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -219,6 +221,83 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       'contactor_make': _switchgearMake,
       'olr_make': _switchgearMake,
     };
+  }
+
+  Future<void> _importPriceList() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['xlsx'],
+        withData: true,
+      );
+      if (result == null || result.files.isEmpty) return;
+
+      final bytes = result.files.first.bytes;
+      if (bytes == null) {
+        _toast('Could not read the selected XLSX file');
+        return;
+      }
+
+      final workbook = Excel.decodeBytes(Uint8List.fromList(bytes));
+      final sheet = workbook.tables['FINAL UPDATE SHEET PRICE'];
+      if (sheet == null) {
+        _toast('Sheet "FINAL UPDATE SHEET PRICE" was not found');
+        return;
+      }
+
+      final headers = sheet.rows.first
+          .map((cell) => _excelText(cell?.value).trim())
+          .toList();
+      final imported = <Map<String, dynamic>>[];
+
+      for (var rowIndex = 1; rowIndex < sheet.rows.length; rowIndex++) {
+        final row = sheet.rows[rowIndex];
+        final rowMap = <String, dynamic>{};
+        for (var columnIndex = 0;
+            columnIndex < headers.length;
+            columnIndex++) {
+          final header = headers[columnIndex];
+          if (header.isEmpty) continue;
+          rowMap[header] = columnIndex < row.length
+              ? _excelText(row[columnIndex]?.value)
+              : '';
+        }
+        if ((rowMap['SKU'] ?? '').toString().trim().isNotEmpty) {
+          imported.add(rowMap);
+        }
+      }
+
+      if (imported.isEmpty) {
+        _toast('No catalog rows found in the selected workbook');
+        return;
+      }
+
+      setState(() {
+        _catalog = imported;
+        _bomResult = null;
+        _editableBom = [];
+      });
+      await _runBom();
+      _toast('${imported.length} price-list rows loaded');
+    } catch (error) {
+      _toast('Price-list import failed: $error');
+    }
+  }
+
+  String _excelText(CellValue? value) {
+    if (value == null) return '';
+    if (value is TextCellValue) return value.value.text ?? '';
+    if (value is IntCellValue) return value.value.toString();
+    if (value is DoubleCellValue) {
+      final number = value.value;
+      return number == number.roundToDouble()
+          ? number.toInt().toString()
+          : number.toString();
+    }
+    if (value is BoolCellValue) return value.value ? 'TRUE' : 'FALSE';
+    if (value is FormulaCellValue) return value.formula;
+    if (value is DateCellValue) return value.asDateTimeLocal().toString();
+    return value.toString();
   }
 
   Future<void> _runBom() async {
@@ -688,7 +767,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                               const SizedBox(width: 10),
                               _actionButton(
                                 'Price List',
-                                onTap: () => _toast('Price list — coming soon'),
+                                onTap: _importPriceList,
                               ),
                             ],
                           ),
