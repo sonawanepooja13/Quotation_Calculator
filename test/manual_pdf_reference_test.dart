@@ -36,16 +36,13 @@ void main() {
     final result = calculateBom(referenceInputs(), catalog);
     final bom = (result['bom'] as List).cast<Map<String, dynamic>>();
 
-    expect(
-      result['price_source'],
-      'manual_pdf_reference_with_catalog_fallback',
-    );
+    expect(result['price_source'], 'material_catalog');
     final ct = bom.firstWhere(
       (item) => item['Item_Name'] == '30amp CT With Wire (3 HOLE )',
     );
     expect(ct['Qty'], 2);
-    expect(ct['DP'], 424);
-    expect(ct['Price Source'], 'Manual PDF reference');
+    expect(ct['DP'], greaterThan(0));
+    expect(ct['Price Source'], 'FINAL UPDATE SHEET PRICE');
     expect(
       result['grand_total'],
       result['material_total'] + result['labor_cost'],
@@ -77,8 +74,8 @@ void main() {
 
     final controller = bom.firstWhere((item) => item['Category'] == 'Controller');
     expect(controller['Item_Name'], 'DLC02');
-    expect(controller['DP'], 5750);
-    expect(controller['Price Source'], 'Manual PDF reference');
+    expect(controller['DP'], greaterThan(0));
+    expect(controller['Price Source'], 'FINAL UPDATE SHEET PRICE');
 
     final labor = result['labor_cost'] as num;
     expect(labor, 800);

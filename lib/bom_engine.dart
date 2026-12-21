@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart' show rootBundle;
 
-import 'manual_pdf_reference.dart';
 
 /// BOM engine — Dart port of `auto_panel_calculator.py` from the ERP desktop
 /// app, which mirrors the "vikas calculation" worksheet formulas and selects
@@ -797,19 +796,9 @@ double _pyRound2(double v) {
 Map<String, dynamic> calculateBom(
     Map<String, dynamic> inputs, List<Map<String, dynamic>> catalog) {
   final values = calculateWorkbookValues(inputs);
-var manualReferencePriceCount = 0;
-final lines = buildWorkbookBom(inputs, values, catalog).map((line) {
-  final manualPrice =
-      manualPdfUnitPriceForItemName('${line['Item_Name']}');
-  if (manualPrice == null) return line;
-
-  manualReferencePriceCount++;
-  return {
-    ...line,
-    'DP': manualPrice,
-    'Price Source': 'Manual PDF reference',
-  };
-}).toList(growable: false);
+final lines = buildWorkbookBom(inputs, values, catalog)
+    .map((line) => Map<String, dynamic>.from(line as Map))
+    .toList(growable: false);
   var materialTotal = 0.0;
   for (final l in lines) {
     materialTotal +=
@@ -830,9 +819,7 @@ final grand = _pyRound2(materialTotal + labor);
     'material_total': materialTotal,
     'labor_cost': labor,
     'grand_total': grand,
-  'price_source': manualReferencePriceCount > 0
-      ? 'manual_pdf_reference_with_catalog_fallback'
-      : 'material_catalog',
+  'price_source': 'material_catalog',
   'total_adjustment': 0,
   };
 }
