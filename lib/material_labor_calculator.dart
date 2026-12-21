@@ -33,7 +33,6 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   int _numPumps = 3;
   int _numVfds = 3;
   String _phase = '3PH';
-  String _ctrlOverride = 'AUTO';
 
   // ── Power & Starter ──
   String _starterType = 'DOL';
@@ -59,6 +58,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   // ── BOM result ──
   List<Map<String, dynamic>> _catalog = [];
   Map<String, dynamic>? _bomResult;
+  List<Map<String, dynamic>> _editableBom = [];
   bool _calculating = false;
 
   @override
@@ -83,23 +83,12 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   static const _panelApps = ['DOMESTIC', 'INDUSTRIAL'];
   static const _enclosures = ['INDOOR', 'OUTDOOR', 'RITTAL'];
 
-  static const _ctrlOptions = <String, String>{
-    'AUTO': 'Auto (total pump HP and VFD count)',
-    '1': 'SKU 1 — AI-PCU01 HMI',
-    '2': 'SKU 2 — AI-PCU02 HMI',
-    '3': 'SKU 3 — MVFD <15 HP',
-    '4': 'SKU 4 — MVFD ≥15 and <25 HP',
-    '5': 'SKU 5 — MVFD ≥25 HP',
-    '6': 'SKU 6 — HMI CONTROLLER STP',
-    '10': 'SKU 10 — DLC02 DEWATERING',
-  };
-
   static const _skuNames = {
-    '1': 'AI-PCU01 HMI (≤3 HP SVFD)',
-    '2': 'AI-PCU02 HMI (≥4 HP SVFD)',
-    '3': 'AIPCU HMI CONTROLLER MULTIVFD (<15 HP)',
-    '4': 'AIPCU HMI CONTROLLER MULTIVFD (≥15 and <25 HP)',
-    '5': 'AIPCU HMI CONTROLLER MULTIVFD (≥25 HP)',
+    '1': 'AI-PCU01 HMI (<=3 HP SVFD)',
+    '2': 'AI-PCU02 HMI (>3 HP SVFD)',
+    '3': 'AIPCU HMI CONTROLLER MULTIVFD (<10 HP MVFD)',
+    '4': 'AIPCU HMI CONTROLLER MULTIVFD (>=10 and <25 HP MVFD)',
+    '5': 'AIPCU HMI CONTROLLER MULTIVFD (>=25 HP MVFD)',
     '6': 'HMI CONTROLLER STP',
     '10': 'DLC02 DEWATERING',
     '9': 'DLC02 (Regular)',
@@ -133,10 +122,10 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   }
 
   String get _sku {
-    if (_ctrlOverride != 'AUTO') return _ctrlOverride;
     if (_numVfds == 0) {
       return _thermal == 'YES' || _humidity == 'YES' ? '11' : '9';
     }
+    if (_hp <= 0 || _numPumps < 1) return 'PENDING';
     return hmiControllerSkuFor(
       pumpHp: _hp,
       pumpCount: _numPumps,
@@ -144,11 +133,16 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     );
   }
 
-  String get _family => int.parse(_sku) >= 9 ? 'DLC' : 'HMI';
+  String get _family {
+    if (_sku == 'PENDING') return 'Waiting for pump data';
+    final skuNumber = int.tryParse(_sku);
+    return skuNumber != null && skuNumber >= 9 ? 'DLC' : 'HMI';
+  }
   String get _basis =>
       _numVfds > 0 ? 'Current × number of VFDs' : 'Current × number of pumps';
-  String get _ctrlText =>
-      'SKU $_sku — ${_skuNames[_sku] ?? 'See controller list'}';
+  String get _ctrlText => _sku == 'PENDING'
+      ? 'Enter Pump HP'
+      : 'SKU $_sku — ${_skuNames[_sku] ?? 'See controller list'}';
 
   double _round(double v, int dp) {
     final f = pow10(dp);
@@ -177,7 +171,6 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       _numPumps = 3;
       _numVfds = 3;
       _phase = '3PH';
-      _ctrlOverride = 'AUTO';
       _starterType = 'DOL';
       _switchgearMake = 'Schneider';
       _vfdMake = 'Delta';
@@ -192,6 +185,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       _outputWireCtrl.text = '9';
       _marginCtrl.text = '0';
       _bomResult = null;
+      _editableBom = [];
     });
   }
 
@@ -238,6 +232,9 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
       final result = calculateBom(_engineInputs(), _catalog);
       setState(() {
         _bomResult = result;
+        _editableBom = (result['bom'] as List)
+            .map((line) => Map<String, dynamic>.from(line as Map))
+            .toList();
         _calculating = false;
       });
     } catch (e) {
@@ -248,15 +245,7 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
 
   double _num(String s, double def) => double.tryParse(s.trim()) ?? def;
 
-  String _inr(num v) {
-    final s = v.round().toString();
-    final buf = StringBuffer();
-    for (var i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 2 == 0) buf.write(',');
-      buf.write(s[i]);
-    }
-    return 'Rs. $buf';
-  }
+  String _inr(num v) => formatRupees(v);
 
   void _toast(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -337,6 +326,83 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
     );
   }
 
+  double _liveMaterialTotal() {
+    var total = 0.0;
+    for (final line in _editableBom) {
+      final qty = _num('${line['Qty']}', 0);
+      final dp = _num('${line['DP']}', 0);
+      total += qty * dp;
+    }
+    return (_pyRound2ForUi(total) * 100).round() / 100;
+  }
+
+  double _pyRound2ForUi(double value) {
+    final scaled = value * 100;
+    final floor = scaled.floor();
+    final diff = scaled - floor;
+    if (diff > 0.5 || (diff == 0.5 && floor.isOdd)) return (floor + 1) / 100;
+    return floor / 100;
+  }
+
+  double _liveBaseTotal() {
+    if (_bomResult == null) return 0;
+    final labor = _num('${(_bomResult!['labor_cost'])}', 0);
+    return _liveMaterialTotal() + labor;
+  }
+
+  void _selectBomCatalogItem(int index, Map<String, dynamic> selected) {
+    setState(() {
+      final current = _editableBom[index];
+      _editableBom[index] = {
+        ...current,
+        'SKU': selected['SKU']?.toString().replaceAll('.0', '') ?? current['SKU'],
+        'Item_Name': selected['Item Name'] ?? current['Item_Name'],
+        'Item Name': selected['Item Name'] ?? current['Item_Name'],
+        'Category': selected['Category'] ?? current['Category'],
+        'Make': selected['make'] ?? current['Make'],
+        'make': selected['make'] ?? current['make'],
+        'Unit': selected['Unit'] ?? current['Unit'],
+        'List Price': selected['List Price'] ?? current['List Price'],
+        'DP Discount': selected['DP Discount'] ?? current['DP Discount'],
+        'DP': _num('${selected['DP']}', _num('${current['DP']}', 0)),
+        'Price Source': 'Manual catalog selection',
+      };
+      final qty = _num('${_editableBom[index]['Qty']}', 0);
+      _editableBom[index]['Amount'] = qty * _num('${_editableBom[index]['DP']}', 0);
+    });
+  }
+
+  Widget _readOnlyField(String value) {
+    return Container(
+      width: double.infinity,
+      height: 58,
+      alignment: Alignment.centerLeft,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: _panel2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _accent),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              value,
+              maxLines: 2,
+              overflow: TextOverflow.visible,
+              style: const TextStyle(
+                color: _text,
+                fontSize: 12,
+                height: 1.2,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _numberField(
     TextEditingController ctrl, {
     String? unit,
@@ -357,13 +423,27 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
 
   /// Two fields per row, matching the HTML .grid 2-column layout.
   Widget _pair(Widget left, Widget right) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: left),
-        const SizedBox(width: 16),
-        Expanded(child: right),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 520) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              left,
+              const SizedBox(height: 12),
+              right,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: left),
+            const SizedBox(width: 16),
+            Expanded(child: right),
+          ],
+        );
+      },
     );
   }
 
@@ -496,23 +576,47 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
               width: double.infinity,
               color: _accent,
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'SAARK EXPLORATION PRIVATE LIMITED',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.3,
-                    ),
-                  ),
-                  Text(
-                    'Sales & Marketing › Material & Labor Calculator',
-                    style: TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth < 700) {
+                    return const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'SAARK EXPLORATION PRIVATE LIMITED',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          'Sales & Marketing › Material & Labor Calculator',
+                          style: TextStyle(color: Colors.white70, fontSize: 11),
+                        ),
+                      ],
+                    );
+                  }
+                  return const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'SAARK EXPLORATION PRIVATE LIMITED',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      Text(
+                        'Sales & Marketing › Material & Labor Calculator',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
             // ── Body ──
@@ -538,11 +642,14 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 10,
+                            runSpacing: 10,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               SizedBox(
-                                width: 260,
+                                width: 220,
                                 child: _dropdown<String>(
                                   value: 'Customer (0%)',
                                   items: const [
@@ -747,13 +854,8 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _label('Controller override'),
-                _dropdown<String>(
-                  value: _ctrlOverride,
-                  items: _ctrlOptions.keys.toList(),
-                  labelOf: (k) => _ctrlOptions[k]!,
-                  onChanged: (v) => _ctrlOverride = v!,
-                ),
+                _label('Selected controller'),
+                _readOnlyField(_ctrlText),
               ],
             ),
           ]),
@@ -915,17 +1017,19 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
   }
 
   double _grandTotal() {
-    final base = _num('${_bomResult!['grand_total']}', 0);
+    final base = _liveBaseTotal();
     final margin = _num(_marginCtrl.text, 0);
     return ((base * (1 + margin / 100)) * 100).round() / 100;
   }
 
   Widget _bomResultsCard() {
-    final bom = (_bomResult!['bom'] as List).cast<Map<String, dynamic>>();
+    final bom = _editableBom.isNotEmpty
+        ? _editableBom
+        : (_bomResult!['bom'] as List).cast<Map<String, dynamic>>();
     final values = _bomResult!['values'] as Map<String, dynamic>;
-    final material = _num('${_bomResult!['material_total']}', 0);
+    final material = _liveMaterialTotal();
     final labor = _num('${_bomResult!['labor_cost']}', 0);
-    final base = _num('${_bomResult!['grand_total']}', 0);
+    final base = _liveBaseTotal();
     final totalAdjustment = _num('${_bomResult!['total_adjustment']}', 0);
     final margin = _num(_marginCtrl.text, 0);
     final adj = ((base * margin / 100) * 100).round() / 100;
@@ -1006,18 +1110,48 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                   ),
                   Expanded(
                     flex: 4,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${it['Item_Name']}',
-                          style: const TextStyle(color: _text, fontSize: 12),
-                        ),
-                        Text(
-                          '${it['Category']}${it['Make'] != null && '${it['Make']}'.isNotEmpty ? ' • ${it['Make']}' : ''}',
-                          style: const TextStyle(color: _muted, fontSize: 10),
-                        ),
-                      ],
+                    child: Builder(
+                      builder: (context) {
+                        final category = '${it['Category']}';
+                        final options = _catalog
+                            .where((row) =>
+                                '${row['Category']}'.trim().toLowerCase() ==
+                                category.trim().toLowerCase())
+                            .map((row) => '${row['Item Name']}')
+                            .where((name) => name.trim().isNotEmpty)
+                            .toSet()
+                            .toList();
+                        if (!options.contains('${it['Item_Name']}')) {
+                          options.insert(0, '${it['Item_Name']}');
+                        }
+                        return DropdownButtonFormField<String>(
+                          initialValue: '${it['Item_Name']}',
+                          isExpanded: true,
+                          isDense: true,
+                          dropdownColor: _panel2,
+                          decoration: _inputDeco().copyWith(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          ),
+                          style: const TextStyle(color: _text, fontSize: 11),
+                          items: options
+                              .map((name) => DropdownMenuItem<String>(
+                                    value: name,
+                                    child: Text(name, overflow: TextOverflow.ellipsis),
+                                  ))
+                              .toList(),
+                          onChanged: (name) {
+                            if (name == null) return;
+                            final selected = _catalog.cast<Map<String, dynamic>>().firstWhere(
+                              (row) =>
+                                  '${row['Item Name']}'.trim() == name.trim() &&
+                                  '${row['Category']}'.trim().toLowerCase() ==
+                                      category.trim().toLowerCase(),
+                              orElse: () => it,
+                            );
+                            _selectBomCatalogItem(i, selected);
+                          },
+                        );
+                      },
                     ),
                   ),
                   Expanded(
@@ -1027,9 +1161,29 @@ class _MaterialLaborCalculatorState extends State<MaterialLaborCalculator> {
                     ),
                   ),
                   Expanded(
-                    child: Text(
-                      _inr(dp),
+                    child: TextFormField(
+                      key: ValueKey('dp-$i-${it['SKU']}-$dp'),
+                      initialValue: dp.toStringAsFixed(dp % 1 == 0 ? 0 : 2),
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                      ],
+                      textAlign: TextAlign.right,
                       style: const TextStyle(color: _text, fontSize: 11),
+                      decoration: _inputDeco().copyWith(
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      ),
+                      onChanged: (value) {
+                        final parsed = double.tryParse(value);
+                        if (parsed == null) return;
+                        setState(() {
+                          _editableBom[i]['DP'] = parsed;
+                          final qty = _num('${_editableBom[i]['Qty']}', 0);
+                          _editableBom[i]['Amount'] = qty * parsed;
+                          _editableBom[i]['Price Source'] = 'Manual DP edit';
+                        });
+                      },
                     ),
                   ),
                   Expanded(

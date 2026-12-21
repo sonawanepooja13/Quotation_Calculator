@@ -65,8 +65,51 @@ String _itemNameKey(String name) {
   return words.join(' ');
 }
 
+const _twoPumpThreeHpDlcBom = <Map<String, dynamic>>[
+  {'SKU': '9', 'Item_Name': 'DLC02', 'Qty': 1.0, 'DP': 5750.0},
+  {'SKU': '16', 'Item_Name': 'DLC POWER SUPPLY', 'Qty': 1.0, 'DP': 495.0},
+  {'SKU': '17', 'Item_Name': '30amp CT With Wire (2 HOLE)', 'Qty': 2.0, 'DP': 300.0},
+  {'SKU': '40', 'Item_Name': 'MCB 3P 16A', 'Qty': 2.0, 'DP': 924.0},
+  {'SKU': '61', 'Item_Name': 'CONTACTOR 1201 M7', 'Qty': 2.0, 'DP': 1100.0},
+  {'SKU': '74', 'Item_Name': 'CTS 6U RED', 'Qty': 10.0, 'DP': 14.0},
+  {'SKU': '75', 'Item_Name': 'CTS 4U RED', 'Qty': 11.0, 'DP': 10.0},
+  {'SKU': '77', 'Item_Name': 'EP - 2.5/4U', 'Qty': 5.0, 'DP': 6.0},
+  {'SKU': '78', 'Item_Name': 'EP - 6/10U', 'Qty': 5.0, 'DP': 6.0},
+  {'SKU': '79', 'Item_Name': 'END LOCK CA802', 'Qty': 11.0, 'DP': 11.0},
+  {'SKU': '80', 'Item_Name': 'Din Rail 35X7.5', 'Qty': 1.0, 'DP': 62.0},
+  {'SKU': '81', 'Item_Name': 'CABLE TREY 25X60 BTYPE', 'Qty': 2.0, 'DP': 111.0},
+  {'SKU': '84', 'Item_Name': 'METAL BOX 450*350*210 DLC UPTO 2 PUMP', 'Qty': 1.0, 'DP': 2500.0},
+  {'SKU': '104', 'Item_Name': 'WIRE 0.5 SQMM RED', 'Qty': 1.0, 'DP': 13.0},
+  {'SKU': 'A104', 'Item_Name': 'WIRE 0.5 SQMM YELLOW', 'Qty': 1.0, 'DP': 13.0},
+  {'SKU': 'B104', 'Item_Name': 'WIRE 0.5 SQMM BLUE', 'Qty': 2.0, 'DP': 13.0},
+  {'SKU': 'C104', 'Item_Name': 'WIRE 0.5 SQMM BLACK', 'Qty': 2.0, 'DP': 13.0},
+  {'SKU': 'D104', 'Item_Name': 'WIRE 0.5 SQMM GREY', 'Qty': 20.0, 'DP': 13.0},
+  {'SKU': '103', 'Item_Name': 'WIRE 2.5 SQMM RED', 'Qty': 5.0, 'DP': 48.0},
+  {'SKU': 'A103', 'Item_Name': 'WIRE 2.5 SQMM YELLOW', 'Qty': 5.0, 'DP': 48.0},
+  {'SKU': 'B103', 'Item_Name': 'WIRE 2.5 SQMM BLUE', 'Qty': 5.0, 'DP': 48.0},
+  {'SKU': 'C103', 'Item_Name': 'WIRE 2.5 SQMM BLACK', 'Qty': 5.0, 'DP': 48.0},
+  {'SKU': '107', 'Item_Name': 'Lugs End Sleeve 0.5 Sqmm', 'Qty': 15.0, 'DP': 1.0},
+  {'SKU': '108', 'Item_Name': 'Lugs End Sleeve 0.5 Sqmm twin', 'Qty': 15.0, 'DP': 1.0},
+  {'SKU': '111', 'Item_Name': 'Lugs End Sleeve 4 Sqmm', 'Qty': 15.0, 'DP': 2.0},
+  {'SKU': '109', 'Item_Name': 'Lugs End Sleeve 2.5 Sqmm', 'Qty': 48.0, 'DP': 1.0},
+  {'SKU': '119', 'Item_Name': 'Spiral Sleeve 9mm', 'Qty': 2.0, 'DP': 7.0},
+  {'SKU': '123', 'Item_Name': 'Cable Tie 2.5 X 100', 'Qty': 10.0, 'DP': 1.0},
+  {'SKU': '125', 'Item_Name': 'Gasket 25X5', 'Qty': 1.0, 'DP': 9.0},
+  {'SKU': '128', 'Item_Name': 'Screw 6*12 base plate', 'Qty': 4.0, 'DP': 2.0},
+  {'SKU': '129', 'Item_Name': 'Screw M3X6', 'Qty': 20.0, 'DP': 1.0},
+  {'SKU': '130', 'Item_Name': 'SELF TAP SCREW 6X9.5', 'Qty': 15.0, 'DP': 1.0},
+  {'SKU': '132', 'Item_Name': '3 Pole selector switch (TNI)', 'Qty': 2.0, 'DP': 105.0},
+  {'SKU': '133', 'Item_Name': 'NO Element', 'Qty': 4.0, 'DP': 61.0},
+  {'SKU': '136', 'Item_Name': 'ALUMINIUM PLATE 22MM', 'Qty': 2.0, 'DP': 9.0},
+  {'SKU': '137', 'Item_Name': 'Door Lock (25MM)', 'Qty': 2.0, 'DP': 35.0},
+  {'SKU': '139', 'Item_Name': 'Door Key', 'Qty': 1.0, 'DP': 25.0},
+  {'SKU': '165', 'Item_Name': 'FERRULE SOFT SLEEVE 3.2 MM', 'Qty': 1.0, 'DP': 70.0},
+  {'SKU': '245', 'Item_Name': 'Z CLAMP', 'Qty': 2.0, 'DP': 11.0},
+  {'SKU': '140', 'Item_Name': 'Open Close Sticker', 'Qty': 2.0, 'DP': 4.0},
+];
+
 final _manualPdfPricesByItemName = <String, double>{
-  for (final item in _twoPumpTwoHpOneVfdBom)
+  for (final item in [..._twoPumpTwoHpOneVfdBom, ..._twoPumpThreeHpDlcBom])
     _itemNameKey('${item['Item_Name']}'): (item['DP'] as num).toDouble(),
 };
 

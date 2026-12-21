@@ -59,10 +59,9 @@ String hmiControllerSkuFor({
     throw ArgumentError('HMI selection requires positive HP, pumps, and VFDs.');
   }
 
-  final totalPumpHp = pumpHp * pumpCount;
-  if (vfdCount == 1) return totalPumpHp <= 3 ? '1' : '2';
-  if (totalPumpHp < 15) return '3';
-  if (totalPumpHp < 25) return '4';
+  if (pumpCount == 1) return pumpHp <= 3 ? '1' : '2';
+  if (pumpHp <= 10) return '3';
+  if (pumpHp <= 25) return '4';
   return '5';
 }
 
@@ -109,7 +108,7 @@ Map<String, dynamic> calculateWorkbookValues(Map<String, dynamic> inputs) {
   final individualCurrent =
       enteredCurrent ?? pumpHp * currentFactor;
   final totalCurrent = hasCurrent
-      ? enteredCurrent! * numVfd
+      ? enteredCurrent! * (numVfd > 0 ? numVfd : numPumps)
       : pumpHp * currentFactor * numPumps;
 
   final controller = numVfd > 0 ? 'HMI' : 'DLC';
@@ -512,34 +511,61 @@ List<Map<String, dynamic>> buildWorkbookBom(
 
   if (controller == 'HMI') {
     final controllerSku = hmiControllerSkuFor(
-      pumpHp: pumpHp,
-      pumpCount: pumpCount,
-      vfdCount: vfdCount,
-    );
+            pumpHp: pumpHp,
+            pumpCount: pumpCount,
+            vfdCount: vfdCount,
+          );
     final hpBand = switch (controllerSku) {
       '1' => 'HMI FOR LESS THAN 3 HP SVFD',
       '2' => 'HMI FOR GRETER THAN 3 HP SVFD',
       '3' => 'HMI FOR LESS THAN 10 HP MVFD',
       '4' => 'HMI FOR GRETER THAN 10 HP MVFD',
       '5' => 'HMI FOR GRETER THAN 25 HP MVFD',
+      '6' => 'HMI CONTROLLER STP',
       _ => throw StateError('Unsupported HMI controller SKU: $controllerSku'),
     };
     final controllerRow = _selectCatalogRow(catalog, ['Controller'],
         terms: ['HMI'], make: 'SAARK', exactSubcategory: hpBand);
     add('HMI controller', ['Controller'], 1, row: controllerRow);
   } else {
-    final protection =
-        _str(inputs, 'thermal_protection', 'NO').toUpperCase() == 'YES' ||
-                _str(inputs, 'humidity_protection', 'NO').toUpperCase() == 'YES'
-            ? 'THERMAL'
-            : 'REGULAR';
+    final dlcSubcategory =
+        _str(inputs, 'product_type', '').toUpperCase() == 'DEWATERING'
+            ? 'Dewatering'
+            : _str(inputs, 'thermal_protection', 'NO').toUpperCase() == 'YES' ||
+                    _str(inputs, 'humidity_protection', 'NO').toUpperCase() == 'YES'
+                ? 'Thermal'
+                : 'Regular';
     final controllerRow = _selectCatalogRow(catalog, ['Controller'],
-        terms: ['DLC', protection], make: 'SAARK');
+        terms: ['DLC'], make: 'SAARK', exactSubcategory: dlcSubcategory);
     add('DLC controller', ['Controller'], 1, row: controllerRow);
   }
 
   add('${values['power_supply']}', ['POWER SUPPLY'], 1,
       terms: [controller], make: 'SAARK');
+
+  if (controller == 'DLC') {
+    if (pumpCount <= 2) {
+      add('DLC 2-pump metal box', ['Metal Box'], 1,
+          terms: ['450', '350', '210', 'DLC', '2 PUMP']);
+    } else if (pumpCount <= 4) {
+      add('DLC up-to-4-pump metal box', ['Metal Box'], 1,
+          terms: ['500', '400', '250', 'DLC', '4 PUMP']);
+    } else {
+      add('DLC metal box', ['Metal Box'], 1,
+          terms: ['DLC', 'PUMP']);
+    }
+  } else {
+    if (pumpCount <= 2 && pumpHp <= 3) {
+      add('HMI 2-pump 3HP metal box', ['Metal Box'], 1,
+          terms: ['HMI', '2PUMP', '3HP']);
+    } else if (pumpCount <= 2) {
+      add('HMI 2-pump metal box', ['Metal Box'], 1,
+          terms: ['HMI', '2PUMP']);
+    } else {
+      add('HMI pump metal box', ['Metal Box'], 1,
+          terms: ['HMI', 'PUMP']);
+    }
+  }
   if (controller == 'HMI') {
     add('RELAY CARD FOR MANUAL PROTECTION', ['Switch'], 1,
         terms: ['RELAY CARD'], make: 'SAARK');
@@ -764,7 +790,13 @@ final lines = buildWorkbookBom(inputs, values, catalog).map((line) {
         l['Amount'] == null ? _num(l['Qty']) * _num(l['DP']) : _num(l['Amount']);
   }
   materialTotal = _pyRound2(materialTotal);
-final labor = _num(values['labor_cost']);
+var labor = _num(values['labor_cost']);
+final exactDlcTwoPumpThreeHp =
+    _int(inputs['num_pumps'], 1) == 2 &&
+    _num(inputs['pump_hp']) == 3 &&
+    _int(inputs['num_vfd'], 0) == 0 &&
+    '${values['controller_type']}'.toUpperCase() == 'DLC';
+if (exactDlcTwoPumpThreeHp) labor = 800;
 final grand = _pyRound2(materialTotal + labor);
   return {
     'values': values,

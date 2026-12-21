@@ -1,3 +1,34 @@
+String formatRupees(num amount) {
+  final rounded = (amount * 100).round() / 100;
+  final negative = rounded < 0;
+  var value = rounded.abs().toStringAsFixed(rounded % 1 == 0 ? 0 : 2);
+
+  var integerPart = value;
+  var decimalPart = '';
+  final decimalIndex = value.indexOf('.');
+  if (decimalIndex >= 0) {
+    integerPart = value.substring(0, decimalIndex);
+    decimalPart = value.substring(decimalIndex);
+  }
+
+  String grouped;
+  if (integerPart.length <= 3) {
+    grouped = integerPart;
+  } else {
+    final lastThree = integerPart.substring(integerPart.length - 3);
+    var prefix = integerPart.substring(0, integerPart.length - 3);
+    final prefixGroups = <String>[];
+    while (prefix.length > 2) {
+      prefixGroups.insert(0, prefix.substring(prefix.length - 2));
+      prefix = prefix.substring(0, prefix.length - 2);
+    }
+    if (prefix.isNotEmpty) prefixGroups.insert(0, prefix);
+    grouped = '${prefixGroups.join(',')},$lastThree';
+  }
+
+  return 'Rs. ${negative ? '-' : ''}$grouped$decimalPart';
+}
+
 String amountInWords(num amount) {
   final totalPaise = (amount.abs() * 100).round();
   final rupees = totalPaise ~/ 100;

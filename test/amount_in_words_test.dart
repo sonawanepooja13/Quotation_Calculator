@@ -16,4 +16,13 @@ void main() {
     expect(amountInWords(19.999), 'Rupees Twenty Only');
     expect(amountInWords(-1.5), 'Minus Rupees One and Fifty Paise Only');
   });
+
+  test('formats rupee prices with Indian digit grouping', () {
+    expect(formatRupees(9500), 'Rs. 9,500');
+    expect(formatRupees(95000), 'Rs. 95,000');
+    expect(formatRupees(950000), 'Rs. 9,50,000');
+    expect(formatRupees(1234567), 'Rs. 12,34,567');
+    expect(formatRupees(1234567.48), 'Rs. 12,34,567.48');
+    expect(formatRupees(-9500), 'Rs. -9,500');
+  });
 }

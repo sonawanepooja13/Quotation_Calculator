@@ -40,18 +40,48 @@ void main() {
       result['price_source'],
       'manual_pdf_reference_with_catalog_fallback',
     );
-    final controller = bom.firstWhere(
-      (item) => item['Category'] == 'Controller',
+    final ct = bom.firstWhere(
+      (item) => item['Item_Name'] == '30amp CT With Wire (3 HOLE )',
     );
-    expect(controller['Item_Name'], 'AI-PCU02 WITH HMI DISPLAY');
-    expect(controller['Qty'], 1);
-    expect(controller['DP'], 19500);
-    expect(controller['Price Source'], 'Manual PDF reference');
+    expect(ct['Qty'], 2);
+    expect(ct['DP'], 424);
+    expect(ct['Price Source'], 'Manual PDF reference');
     expect(
       result['grand_total'],
       result['material_total'] + result['labor_cost'],
     );
     expect(result['total_adjustment'], 0);
+  });
+
+  test('uses the DLC 2-pump 3-HP PDF reference prices', () {
+    final result = calculateBom({
+      'product_type': 'DEWATRING',
+      'pump_model': 'Submersible Pump',
+      'switchgear_make': 'Schneider',
+      'panel_application': 'DOMESTIC',
+      'phase': '3PH',
+      'pump_current': '6',
+      'pump_hp': '3',
+      'num_pumps': 2,
+      'starter_type': 'DOL',
+      'num_vfd': 0,
+      'olr_required': 'NO',
+      'indicator_required': 'NO',
+      'panel_type': 'INDOOR',
+      'thermal_protection': 'NO',
+      'humidity_protection': 'NO',
+      'input_wire_type': '5 meter',
+      'output_wire_multiplier': 9,
+    }, catalog);
+    final bom = (result['bom'] as List).cast<Map<String, dynamic>>();
+
+    final controller = bom.firstWhere((item) => item['Category'] == 'Controller');
+    expect(controller['Item_Name'], 'DLC02');
+    expect(controller['DP'], 5750);
+    expect(controller['Price Source'], 'Manual PDF reference');
+
+    final labor = result['labor_cost'] as num;
+    expect(labor, 800);
   });
 
   test('keeps pump- and VFD-dependent quantities dynamic', () {

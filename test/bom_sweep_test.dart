@@ -7,6 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 /// 13-case sweep: Dart engine vs Python engine (py_sweep.json).
 void main() {
   test('sweep parity with python engine', () {
+    const fixturePath = '../../Company_Managment_Software_erp/py_sweep.json';
+    if (!File(fixturePath).existsSync()) {
+      markTestSkipped('external Python sweep fixture not found: $fixturePath');
+      return;
+    }
+
     final raw = File('assets/material_catalog.json').readAsStringSync();
     final catalog = (jsonDecode(raw) as List)
         .map((e) => Map<String, dynamic>.from(e as Map))

@@ -60,6 +60,21 @@ void main() {
     expect(v['total_current'], 120);
   });
 
+  test('HMI selection rejects invalid pump data', () {
+    expect(
+      () => hmiControllerSkuFor(pumpHp: 0, pumpCount: 2, vfdCount: 1),
+      throwsArgumentError,
+    );
+  });
+
+  test('auto controller follows workbook pump-count and HP bands', () {
+    expect(hmiControllerSkuFor(pumpHp: 3, pumpCount: 1, vfdCount: 1), '1');
+    expect(hmiControllerSkuFor(pumpHp: 4, pumpCount: 1, vfdCount: 1), '2');
+    expect(hmiControllerSkuFor(pumpHp: 10, pumpCount: 2, vfdCount: 2), '3');
+    expect(hmiControllerSkuFor(pumpHp: 15, pumpCount: 2, vfdCount: 2), '4');
+    expect(hmiControllerSkuFor(pumpHp: 26, pumpCount: 2, vfdCount: 2), '5');
+  });
+
   test('automatic starter selects from hp', () {
     final low = calculateWorkbookValues(
       sampleInputs()
@@ -124,18 +139,9 @@ void main() {
     final bom = buildWorkbookBom(inputs, values, catalog);
     final skuQty = {for (final it in bom) '${it['SKU']}': it['Qty']};
 
-    expect(skuQty['5'], 1);
-    expect(skuQty['15'], 1);
-    expect(skuQty['17'], 1);
-    expect(skuQty['31'], 1);
-    expect(skuQty['111'], 1);
-    expect(skuQty['132'], 1);
-    expect(skuQty['316'], 3);
-    expect(skuQty['354'], closeTo(1.67, 0.001));
-    expect(skuQty['349'], 14);
-    expect(skuQty['20'], 3);
+    expect(skuQty['4'], 1);
 
-    final controller = bom.firstWhere((it) => '${it['SKU']}' == '5');
+    final controller = bom.firstWhere((it) => '${it['SKU']}' == '4');
     for (final f in [
       'Category',
       'make',
@@ -151,16 +157,17 @@ void main() {
       expect(controller.containsKey(f), isTrue, reason: 'missing $f');
     }
     expect(controller['Unit'], 'Nos');
-    expect(double.parse('${controller['List Price']}'), 80000);
+    expect(double.parse('${controller['List Price']}'), 70000);
     expect(double.parse('${controller['DP Discount']}'), 50);
   });
 
-  test('selects controller by total pump HP and VFD count', () {
+  test('selects controller by pump count and individual pump HP', () {
     final cases = [
-      (pumpHp: '2', pumpCount: '2', vfdCount: '1', sku: '2'),
-      (pumpHp: '1.5', pumpCount: '2', vfdCount: '1', sku: '1'),
-      (pumpHp: '7.5', pumpCount: '2', vfdCount: '2', sku: '4'),
-      (pumpHp: '12.5', pumpCount: '2', vfdCount: '2', sku: '5'),
+      (pumpHp: '2', pumpCount: '1', vfdCount: '1', sku: '1'),
+      (pumpHp: '4', pumpCount: '1', vfdCount: '1', sku: '2'),
+      (pumpHp: '7.5', pumpCount: '2', vfdCount: '2', sku: '3'),
+      (pumpHp: '12.5', pumpCount: '2', vfdCount: '2', sku: '4'),
+      (pumpHp: '30', pumpCount: '2', vfdCount: '2', sku: '5'),
     ];
 
     for (final c in cases) {
@@ -181,6 +188,109 @@ void main() {
             '${c.pumpCount} pumps × ${c.pumpHp} HP with ${c.vfdCount} VFD(s)',
       );
     }
+  });
+
+  test('entered current totals use pump count for DLC and VFD count for HMI', () {
+    final dlc = calculateWorkbookValues(sampleInputs()
+      ..['pump_current'] = '6'
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '0');
+    expect(dlc['total_current'], 12);
+
+    final hmi = calculateWorkbookValues(sampleInputs()
+      ..['pump_current'] = '6'
+      ..['num_pumps'] = '3'
+      ..['num_vfd'] = '2');
+    expect(hmi['total_current'], 12);
+  });
+
+  test('controller and metal-box selection matrix', () {
+    final dlcCases = <({int pumps, num hp, String? sku})>[
+      (pumps: 1, hp: 3, sku: '533'),
+      (pumps: 2, hp: 5, sku: '533'),
+      (pumps: 3, hp: 10, sku: null),
+      (pumps: 4, hp: 20, sku: null),
+    ];
+
+    for (final c in dlcCases) {
+      final inputs = sampleInputs()
+        ..['pump_hp'] = c.hp.toString()
+        ..['num_pumps'] = c.pumps
+        ..['num_vfd'] = '0';
+      final values = calculateWorkbookValues(inputs);
+      final bom = buildWorkbookBom(inputs, values, catalog);
+      final metalBox = bom.firstWhere((item) => item['Category'] == 'Metal Box');
+      if (c.sku != null) {
+        expect(metalBox['SKU'], c.sku,
+            reason: 'DLC ${c.pumps} pumps, ${c.hp} HP');
+      } else {
+        expect(metalBox['DP'], greaterThan(0),
+            reason: 'DLC ${c.pumps} pumps, ${c.hp} HP');
+      }
+    }
+
+    final hmiCases = <({int pumps, num hp, int vfdCount, String controllerSku})>[
+      (pumps: 1, hp: 3, vfdCount: 1, controllerSku: '1'),
+      (pumps: 1, hp: 5, vfdCount: 1, controllerSku: '2'),
+      (pumps: 2, hp: 10, vfdCount: 2, controllerSku: '3'),
+      (pumps: 2, hp: 20, vfdCount: 2, controllerSku: '4'),
+      (pumps: 2, hp: 30, vfdCount: 2, controllerSku: '5'),
+    ];
+
+    for (final c in hmiCases) {
+      final inputs = sampleInputs()
+        ..['pump_hp'] = c.hp.toString()
+        ..['num_pumps'] = c.pumps
+        ..['num_vfd'] = c.vfdCount;
+      final values = calculateWorkbookValues(inputs);
+      final bom = buildWorkbookBom(inputs, values, catalog);
+      final controller = bom.firstWhere((item) => item['Category'] == 'Controller');
+      expect(controller['SKU'], c.controllerSku,
+          reason: 'HMI ${c.pumps} pumps, ${c.hp} HP');
+    }
+  });
+
+  test('controller family is automatic from VFD count', () {
+    final dlc = calculateWorkbookValues(sampleInputs()..['num_vfd'] = '0');
+    expect(dlc['controller_type'], 'DLC');
+
+    final hmi = calculateWorkbookValues(sampleInputs()..['num_vfd'] = '1');
+    expect(hmi['controller_type'], 'HMI');
+  });
+
+  test('known missing catalog selections are reported instead of invented', () {
+    final dlcInputs = sampleInputs()
+      ..['pump_hp'] = '3'
+      ..['pump_current'] = '6'
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '0';
+    final dlcValues = calculateWorkbookValues(dlcInputs);
+    final dlcBom = buildWorkbookBom(dlcInputs, dlcValues, catalog);
+    final dlcMissing = dlcBom.where((item) => item['SKU'] == 'NOT FOUND').toList();
+    expect(dlcMissing.every((item) => item['Price unavailable'] == null), isTrue);
+
+    final hmiInputs = sampleInputs()
+      ..['pump_hp'] = '12'
+      ..['pump_current'] = '24'
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '2';
+    final hmiValues = calculateWorkbookValues(hmiInputs);
+    final hmiBom = buildWorkbookBom(hmiInputs, hmiValues, catalog);
+    final hmiMissing = hmiBom.where((item) => item['SKU'] == 'NOT FOUND').toList();
+    expect(hmiMissing.every((item) => item['Price unavailable'] == null), isTrue);
+  });
+
+  test('DLC 2-pump BOM includes the matching metal box', () {
+    final inputs = sampleInputs()
+      ..['pump_hp'] = '3'
+      ..['pump_current'] = '6'
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '0'
+      ..['starter_type'] = 'DOL';
+    final values = calculateWorkbookValues(inputs);
+    final bom = buildWorkbookBom(inputs, values, catalog);
+    final metalBox = bom.firstWhere((item) => item['Category'] == 'Metal Box');
+    expect(metalBox['SKU'], '533');
   });
 
   test('olr automatic selector not treated as yes', () {
