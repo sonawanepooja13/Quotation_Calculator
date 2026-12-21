@@ -389,6 +389,33 @@ void main() {
     expect(v['control_cts_count'], 14);
   });
 
+  test('MCB selection uses workbook minimum 10A floor', () {
+    final inputs = sampleInputs()
+      ..['pump_current'] = '6'
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '0'
+      ..['phase'] = '3PH';
+    final values = calculateWorkbookValues(inputs);
+    final bom = buildWorkbookBom(inputs, values, catalog);
+    final breaker = bom.firstWhere((line) =>
+        line['Category'] == 'MCB' && '${line['Item_Name']}'.contains('3P'));
+    expect(breaker['Item_Name'], 'MCB 3P 16A');
+  });
+
+  test('DLC CT coil uses 2-pole and HMI CT coil uses 3-pole', () {
+    final dlcInputs = sampleInputs()..['num_vfd'] = '0';
+    final dlcValues = calculateWorkbookValues(dlcInputs);
+    final dlcBom = buildWorkbookBom(dlcInputs, dlcValues, catalog);
+    final dlcCt = dlcBom.firstWhere((line) => line['Category'] == 'CT COIL');
+    expect(dlcCt['SUB Category Type 1'], '30-02 HOLE');
+
+    final hmiInputs = sampleInputs()..['num_vfd'] = '1';
+    final hmiValues = calculateWorkbookValues(hmiInputs);
+    final hmiBom = buildWorkbookBom(hmiInputs, hmiValues, catalog);
+    final hmiCt = hmiBom.firstWhere((line) => line['Category'] == 'CT COIL');
+    expect(hmiCt['SUB Category Type 1'], '60-03 HOLE');
+  });
+
   test('cts model based on current', () {
     final inputs = sampleInputs()
       ..['pump_current'] = '30'
@@ -592,6 +619,20 @@ void main() {
     final dlcBom = buildWorkbookBom(dlcInputs, dlcValues, catalog);
     expect(dlcBom.any((line) => '${line['Item_Name']}'.contains('DOOR LIMIT SWITCH')), isFalse);
     expect(dlcBom.any((line) => '${line['Item_Name']}'.contains('TUBE LIGHT')), isFalse);
+  });
+
+  test('DLC 2-pump 3-HP DOL uses 12A contactor', () {
+    final inputs = sampleInputs()
+      ..['pump_hp'] = '3'
+      ..['pump_current'] = '6'
+      ..['num_pumps'] = '2'
+      ..['num_vfd'] = '0'
+      ..['starter_type'] = 'DOL';
+    final values = calculateWorkbookValues(inputs);
+    final bom = buildWorkbookBom(inputs, values, catalog);
+    final contactor = bom.firstWhere((line) => line['Category'] == 'CONTACTOR');
+    expect(contactor['SKU'], '213');
+    expect(contactor['Item_Name'], 'CONTACTOR 1201 M7');
   });
 
   test('input lugs follow workbook 70/30 single-twin split', () {

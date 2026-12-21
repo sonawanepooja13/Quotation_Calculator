@@ -79,6 +79,26 @@ void main() {
 
     final labor = result['labor_cost'] as num;
     expect(labor, 800);
+
+    final pdfItemSequence = <String>[
+      'DLC02', 'DLC POWER SUPPLY', '30amp CT With Wire (2 HOLE)',
+      'MCB 3P 16A', 'CONTACTOR 1201 M7', 'CTS 6U RED', 'CTS 6U YELLOW',
+      'EP - 2.5/4U', 'EP - 6/10U', 'END LOCK CA802', 'Din Rail 35X7.5',
+      'CABLE TREY 25X60 BTYPE', 'METAL BOX', 'WIRE 0.5 SQMM RED',
+      'WIRE 0.5 SQMM YELLOW', 'WIRE 0.5 SQMM BLUE', 'WIRE 0.5 SQMM BLACK',
+      'WIRE 0.5 SQMM GREY', 'WIRE 2.5 SQMM RED', 'WIRE 2.5 SQMM YELLOW',
+      'WIRE 2.5 SQMM BLUE', 'Lugs End Sleeve',
+      'Spiral Sleeve', 'Cable Tie', 'Gasket', '3 Pole selector switch',
+      'NO Element', 'ALUMINIUM PLATE', 'Door Lock', 'Door Key', 'FERRULE',
+      'Z CLAMP',
+    ];
+
+    final actualNames = bom.map((item) => '${item['Item_Name']}'.replaceAll(RegExp(r'\s+'), ' ').trim()).toList();
+    for (final expectedName in pdfItemSequence) {
+      expect(actualNames.any((name) => name.toUpperCase().contains(expectedName.toUpperCase())),
+          isTrue,
+          reason: 'Missing PDF sequence item: $expectedName | Actual: ${actualNames.join(', ')}');
+    }
   });
 
   test('keeps pump- and VFD-dependent quantities dynamic', () {

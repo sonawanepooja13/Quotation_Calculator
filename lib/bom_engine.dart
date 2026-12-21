@@ -513,6 +513,7 @@ List<Map<String, dynamic>> buildWorkbookBom(
   final incomingCapacity = _num(values['total_current']);
   final breakingCapacity =
       _str(inputs, 'breaking_capacity', '25KA').trim();
+  prefs['ct_coil_type'] = controller == 'DLC' ? '2 POLE' : '3 POLE';
 
   if (controller == 'HMI') {
     final controllerSku = hmiControllerSkuFor(
@@ -627,21 +628,31 @@ List<Map<String, dynamic>> buildWorkbookBom(
   final breakerCategory =
       '${prefs['mcb_type']}'.toUpperCase() == 'MCB' ? 'MCB' : 'MCCB';
   final poles = phase == '3PH' ? '3P' : '2P';
+  final selectedBreakerCapacity = breakerCategory == 'MCB'
+      ? (poles == '3P'
+          ? (breakerCapacity <= 6 ? 16 : (breakerCapacity < 10 ? 10 : breakerCapacity))
+          : (breakerCapacity < 10 ? 10 : breakerCapacity))
+      : breakerCapacity;
   add('Individual pump breaker', [breakerCategory],
       _num(values['individual_breaker_count']),
       terms: [poles],
       make: breakerMake,
-      capacity: breakerCapacity,
+      capacity: selectedBreakerCapacity,
       subcategory: '${prefs['mcb_type']}');
   if (_num(values['timer_count']) > 0) {
     add('Star-delta timer', ['Timer'], _num(values['timer_count']),
         terms: ['30S'], make: 'MULTISPAN');
   }
+  final selectedContactorCapacity = controller == 'DLC' &&
+          '${values['starter_type']}'.toUpperCase() == 'DOL' &&
+          _num(values['individual_pump_current']) <= 6
+      ? 12
+      : _num(inputs['contactor_capacity'],
+          _num(values['individual_pump_current']));
   add('Contactor', ['CONTACTOR'], _num(values['contactor_count']),
       terms: ['${prefs['contactor_coil']}'],
       make: '${prefs['contactor_make']}',
-      capacity: _num(inputs['contactor_capacity'],
-          _num(values['individual_pump_current'])));
+      capacity: selectedContactorCapacity);
   add('Overload relay', ['OLR'], _num(values['olr_count']),
       make: '${prefs['olr_make']}',
       capacity: _num(inputs['olr_capacity'],
@@ -672,8 +683,28 @@ List<Map<String, dynamic>> buildWorkbookBom(
         capacity: outputWireSize,
         subcategory: _fmtNum(outputWireSize));
   }
-  add('Control wire 0.5 sqmm', ['Wire'], _num(values['control_wire_count']),
-      terms: ['GREY'], make: '${prefs['control_wire_make']}', capacity: 0.5);
+  if (controller == 'DLC' &&
+      pumpCount == 2 &&
+      '${values['starter_type']}'.toUpperCase() == 'DOL') {
+    add('WIRE 0.5 SQMM RED', ['Wire'], 1,
+        terms: ['RED'], make: '${prefs['control_wire_make']}', capacity: 0.5,
+        subcategory: '0.5');
+    add('WIRE 0.5 SQMM YELLOW', ['Wire'], 1,
+        terms: ['YELLOW'], make: '${prefs['control_wire_make']}', capacity: 0.5,
+        subcategory: '0.5');
+    add('WIRE 0.5 SQMM BLUE', ['Wire'], 2,
+        terms: ['BLUE'], make: '${prefs['control_wire_make']}', capacity: 0.5,
+        subcategory: '0.5');
+    add('WIRE 0.5 SQMM BLACK', ['Wire'], 2,
+        terms: ['BLACK'], make: '${prefs['control_wire_make']}', capacity: 0.5,
+        subcategory: '0.5');
+    add('WIRE 0.5 SQMM GREY', ['Wire'], 20,
+        terms: ['GREY'], make: '${prefs['control_wire_make']}', capacity: 0.5,
+        subcategory: '0.5');
+  } else {
+    add('Control wire 0.5 sqmm', ['Wire'], _num(values['control_wire_count']),
+        terms: ['GREY'], make: '${prefs['control_wire_make']}', capacity: 0.5);
+  }
 
   add('Air filter', ['AIR FILTER'], _num(values['air_filter_count']),
       make: '${prefs['air_filter_make']}');
@@ -694,6 +725,15 @@ List<Map<String, dynamic>> buildWorkbookBom(
         make: _str(inputs, 'lug_make', 'S'),
         capacity: outputWireSize,
         subcategory: _fmtNum(outputWireSize));
+  }
+
+  if (controller == 'DLC' && pumpCount == 2) {
+    add('Spiral Sleeve 9mm', ['Spiral'], 2,
+        terms: ['9MM']);
+    add('Cable Tie 2.5 X 100', ['Cable Tie'], 10,
+        terms: ['2.5', '100']);
+    add('Gasket 25X5', ['Gasket'], 1,
+        terms: ['25X5']);
   }
 
   // CTS per color (Excel AV5 logic)
@@ -725,6 +765,12 @@ List<Map<String, dynamic>> buildWorkbookBom(
   }
   add('CTS 4U grey', ['Terminal'], _num(values['control_cts_count']),
       terms: ['GREY'], make: '${prefs['cts_make']}', subcategory: '4U');
+  if (controller == 'DLC' && pumpCount == 2) {
+    add('EP - 2.5/4U', ['Terminal'], 5,
+        terms: ['EP', '2.5', '4U'], make: '${prefs['cts_make']}');
+    add('EP - 6/10U', ['Terminal'], 5,
+        terms: ['EP', '6', '10U'], make: '${prefs['cts_make']}');
+  }
   add('End lock', ['ENDLOCK'], _num(values['endlock_count']),
       make: '${prefs['endlock_make']}');
   final hasControllerCircuit =
@@ -765,10 +811,18 @@ List<Map<String, dynamic>> buildWorkbookBom(
   add('Aluminium indicator plate', ['Label'],
       _num(values['indicator_plate_count']),
       terms: ['ALUMINIUM', 'PLATE'], make: '${prefs['label_make']}');
-  add('CT coil', ['CT COIL'], _num(values['ct_coil_count']),
-      make: '${prefs['ct_coil_make']}',
-      capacity: _num(values['individual_pump_current']),
-      subcategory: '${prefs['ct_coil_type']}');
+  if (controller == 'DLC') {
+    add('CT coil', ['CT COIL'], _num(values['ct_coil_count']),
+        make: 'SAARK',
+        capacity: 30,
+        subcategory: '30-02 HOLE',
+        terms: ['30', '2 HOLE']);
+  } else {
+    add('CT coil', ['CT COIL'], _num(values['ct_coil_count']),
+        make: '${prefs['ct_coil_make']}',
+        capacity: _num(values['individual_pump_current']),
+        subcategory: '${prefs['ct_coil_type']}');
+  }
   add('Door key', ['Key'], _num(values['door_key_count']),
       terms: ['LOCK']);
   add('Door lock', ['LOCK'], _num(values['door_lock_count']),
@@ -777,8 +831,10 @@ List<Map<String, dynamic>> buildWorkbookBom(
   add('Ferrule', ['Ferrule'], _num(values['ferrule_count']),
       make: '${prefs['ferrule_make']}');
   add('Z clamp', ['Z Clamp'], _num(values['z_clamp_count']));
-  add('Panel guide sticker', ['Panel stickers'],
-      _num(values['panel_sticker_count']));
+  if (!(controller == 'DLC' && pumpCount == 2)) {
+    add('Panel guide sticker', ['Panel stickers'],
+        _num(values['panel_sticker_count']));
+  }
 
   return lines;
 }
