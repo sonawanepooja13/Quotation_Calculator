@@ -96,6 +96,37 @@ void main() {
     }
     File('dart_actual.json').writeAsStringSync(
         const JsonEncoder.withIndent(' ').convert(out));
-    print('dart bom lines: ${out.map((o) => (o['bom'] as List).length).toList()}');
+
+    expect(out[0]['values']['controller_type'], 'HMI');
+    expect(out[0]['values']['main_incomer_type'], 'THREE POLE MCCB');
+    expect(out[0]['values']['contactor_count'], 0);
+    expect(out[0]['values']['busbar_required'], true);
+
+    expect(out[1]['values']['controller_type'], 'HMI');
+    expect(out[1]['values']['main_incomer_type'], 'FOUR POLE YELLOW SWITCH');
+
+    expect(out[2]['values']['controller_type'], 'HMI');
+    expect(out[2]['values']['main_incomer_type'], 'FOUR POLE MCCB');
+
+    for (final result in out) {
+      final bom = (result['bom'] as List).cast<Map<String, dynamic>>();
+      expect(bom.where((line) => line['SKU'] == 'NOT FOUND'), isEmpty);
+
+      var materialTotal = 0.0;
+      for (final line in bom) {
+        final qty = (line['Qty'] as num).toDouble();
+        final dp = (line['DP'] as num).toDouble();
+        materialTotal += qty * dp;
+      }
+      expect(materialTotal, closeTo(result['material_total'] as num, 0.011));
+      expect(
+        (result['grand_total'] as num).toDouble(),
+        closeTo(
+          (result['material_total'] as num).toDouble() +
+              (result['labor_cost'] as num).toDouble(),
+          0.011,
+        ),
+      );
+    }
   });
 }
