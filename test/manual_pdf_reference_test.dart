@@ -94,10 +94,16 @@ void main() {
     ];
 
     final actualNames = bom.map((item) => '${item['Item_Name']}'.replaceAll(RegExp(r'\s+'), ' ').trim()).toList();
+    var previousIndex = -1;
     for (final expectedName in pdfItemSequence) {
-      expect(actualNames.any((name) => name.toUpperCase().contains(expectedName.toUpperCase())),
-          isTrue,
+      final index = actualNames.indexWhere(
+        (name) => name.toUpperCase().contains(expectedName.toUpperCase()),
+      );
+      expect(index, isNonNegative,
           reason: 'Missing PDF sequence item: $expectedName | Actual: ${actualNames.join(', ')}');
+      expect(index, greaterThanOrEqualTo(previousIndex),
+          reason: 'Out-of-order PDF item: $expectedName (index $index < $previousIndex) | Actual: ${actualNames.join(', ')}');
+      previousIndex = index;
     }
   });
 

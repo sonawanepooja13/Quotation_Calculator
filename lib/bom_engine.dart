@@ -49,6 +49,16 @@ double _num(dynamic v, [double def = 0]) {
 
 int _int(dynamic v, [int def = 0]) => _num(v, def.toDouble()).round();
 
+String dlcControllerSkuFor({
+  required String productType,
+  required bool thermalProtection,
+  required bool humidityProtection,
+}) {
+  if (productType.trim().toUpperCase() == 'DEWATERING') return '10';
+  if (thermalProtection || humidityProtection) return '11';
+  return '9';
+}
+
 String hmiControllerSkuFor({
   required num pumpHp,
   required int pumpCount,
@@ -58,14 +68,14 @@ String hmiControllerSkuFor({
     throw ArgumentError('HMI selection requires positive HP, pumps, and VFDs.');
   }
 
-  if (vfdCount == 1 && pumpCount == 1) return pumpHp <= 3 ? '1' : '2';
+  // Controller selection depends on pump HP and number of VFDs:
+  // SVFD (vfdCount == 1): <=3 HP -> SKU 1, >=4 HP (>3) -> SKU 2
   if (vfdCount == 1) {
-    if (pumpHp <= 10) return '3';
-    if (pumpHp <= 25) return '4';
-    return '5';
+    return pumpHp <= 3 ? '1' : '2';
   }
-  if (pumpHp <= 10) return '3';
-  if (pumpHp <= 25) return '4';
+  // MVFD (vfdCount > 1): <15 HP -> SKU 3, >=15 and <25 HP -> SKU 4, >=25 HP -> SKU 5
+  if (pumpHp < 15) return '3';
+  if (pumpHp < 25) return '4';
   return '5';
 }
 
@@ -214,11 +224,44 @@ Map<String, dynamic> calculateWorkbookValues(Map<String, dynamic> inputs) {
       : null;
   outputWireSize ??= wireSizeForCurrent(outputWireCurrent);
 
-  final laborCost = (numVfd +
-          (mainIncomerType.contains('MCCB') ? 1 : 0) +
-          (busbarRequired ? 1 : 0) +
-          contactorCount) *
-      450;
+  final mccbConfig = _str(inputs, 'mccb_config', 'AUTO').toUpperCase();
+  final includeBusbarLabor = _isYes(inputs['include_busbar_labor'] ?? 'YES');
+  final hasPanelStandFlag = inputs.containsKey('panel_stand_enabled');
+  final panelStandEnabled = hasPanelStandFlag
+      ? _isYes(inputs['panel_stand_enabled'])
+      : _num(inputs['panel_stand_cost'], 0) > 0;
+  final panelStandCost =
+      panelStandEnabled ? _num(inputs['panel_stand_cost'], 0) : 0.0;
+  final lanBmsEnabled = _isYes(inputs['lan_bms_enabled'] ?? 'NO');
+  final lanBmsCost = lanBmsEnabled ? _num(inputs['lan_bms_cost'], 0) : 0.0;
+
+  final isMultiVfd = numVfd > 1;
+  final vfdLaborRate = isMultiVfd ? 600 : 400;
+  final mccbCount = mccbConfig == '4_MCCB'
+      ? 4
+      : mccbConfig == '3_MCCB'
+          ? 3
+          : (mainIncomerType.contains('MCCB') ? 1 : 0);
+  final contactorLabor = contactorCount * 400;
+  final mccbLabor = mccbCount * 400;
+  final vfdLabor = numVfd * vfdLaborRate;
+  final busbarLabor = (busbarRequired && includeBusbarLabor) ? 400 : 0;
+  final laborCost = contactorLabor +
+      mccbLabor +
+      vfdLabor +
+      busbarLabor +
+      panelStandCost +
+      lanBmsCost;
+
+  final rawBreakerType =
+      _str(inputs, 'individual_breaker_type', '').toUpperCase();
+  final individualBreakerType = rawBreakerType.isNotEmpty
+      ? rawBreakerType
+      : (individualCurrent >= 60 ? 'MCCB' : 'MCB');
+  final olrTargetCurrent =
+      starterType == 'STARDELTA' ? individualCurrent * 0.5 : individualCurrent;
+  final ctCoilRating =
+      (starterType == 'STARDELTA' || individualCurrent >= 25) ? 60 : 30;
 
   return {
     'product_type': _str(inputs, 'product_type', 'HYPN').toUpperCase(),
@@ -238,12 +281,15 @@ Map<String, dynamic> calculateWorkbookValues(Map<String, dynamic> inputs) {
     'main_incomer_type': mainIncomerType,
     'control_mcb': controller,
     'busbar_required': busbarRequired,
+    'individual_breaker_type': individualBreakerType,
     'individual_breaker_count': individualBreakerCount,
     'starter_type': starterType,
     'timer_count': timerCount,
     'contactor_count': contactorCount,
     'olr_count': olrCount,
+    'olr_target_current': olrTargetCurrent,
     'spp_count': sppCount,
+    'ct_coil_rating': ctCoilRating,
     'input_wire_type': inputWireType,
     'input_wire_size': inputWireSize,
     'input_wire_per_conductor': inputWirePerConductor,
@@ -273,6 +319,17 @@ Map<String, dynamic> calculateWorkbookValues(Map<String, dynamic> inputs) {
     'ferrule_count': ferruleCount,
     'z_clamp_count': zClampCount,
     'panel_sticker_count': stickerCount,
+    'mccb_config': mccbConfig,
+    'mccb_count': mccbCount,
+    'vfd_labor_rate': vfdLaborRate,
+    'contactor_labor': contactorLabor,
+    'mccb_labor': mccbLabor,
+    'vfd_labor': vfdLabor,
+    'busbar_labor': busbarLabor,
+    'panel_stand_enabled': panelStandEnabled,
+    'panel_stand_cost': panelStandCost,
+    'lan_bms_enabled': lanBmsEnabled,
+    'lan_bms_cost': lanBmsCost,
     'labor_cost': laborCost,
   };
 }
@@ -287,6 +344,10 @@ String _sub(dynamic row, int i) => '${row['SUB Category Type $i'] ?? ''}';
 double? _capacity(Map<String, dynamic> row) {
   final category = _normalize(row['Category']);
   if (category == 'vfd') {
+    // Matches Excel Y6 formula: FINAL UPDATE SHEET PRICE column G (HP)
+    // is exported into "SUB Category Type 4".
+    final hpCol = double.tryParse('${row['SUB Category Type 4'] ?? ''}'.trim());
+    if (hpCol != null && hpCol > 0) return hpCol;
     final m = RegExp(r'(\d+(?:\.\d+)?)\s*HP\b', caseSensitive: false)
         .firstMatch('${row['Item Name'] ?? ''}');
     if (m != null) return double.tryParse(m.group(1)!);
@@ -300,6 +361,291 @@ double? _capacity(Map<String, dynamic> row) {
     if (m != null) return double.tryParse(m.group(0)!);
   }
   return null;
+}
+
+bool _makeMatches(dynamic rowMake, String targetMake) {
+  final rm = _normalize(rowMake);
+  final tm = _normalize(targetMake);
+  if (tm.isEmpty) return true;
+  if (rm.isEmpty) return false;
+  if (rm.contains(tm) || tm.contains(rm)) return true;
+  // Excel catalog spells Schneider VFD make as "Schineder".
+  final isTargetSchneider = tm.contains('schneider') || tm.contains('schineder');
+  final isRowSchneider = rm.contains('schneider') || rm.contains('schineder');
+  return isTargetSchneider && isRowSchneider;
+}
+
+/// Selects a VFD row mirroring Excel `vikas calculation` cell `Y6`:
+/// `INDEX(FILTER(SKU, Category="VFD", Make=Y8, HP=H2), 1)`, falling back to the
+/// next higher rated VFD of the same make when an exact HP row does not exist.
+Map<String, dynamic>? selectVfdRow(
+  List<Map<String, dynamic>> catalog, {
+  required String make,
+  required num pumpHp,
+}) {
+  final candidates = catalog
+      .where((r) => _normalize(r['Category']) == 'vfd')
+      .where((r) => _makeMatches(r['make'], make))
+      .toList();
+  if (candidates.isEmpty) return null;
+
+  for (final row in candidates) {
+    final hp = _capacity(row);
+    if (hp != null && (hp - pumpHp).abs() < 0.001) {
+      return row;
+    }
+  }
+
+  final rated = <(double, Map<String, dynamic>)>[];
+  for (final row in candidates) {
+    final hp = _capacity(row);
+    if (hp != null && hp >= pumpHp) rated.add((hp, row));
+  }
+  if (rated.isNotEmpty) {
+    rated.sort((a, b) => a.$1.compareTo(b.$1));
+    return rated.first.$2;
+  }
+  return candidates.first;
+}
+
+double? _parseAmp(dynamic raw) {
+  final cleaned = '$raw'
+      .toUpperCase()
+      .replaceAll('A', '')
+      .replaceAll(' ', '')
+      .replaceAll(RegExp(r'^\.+'), '');
+  return double.tryParse(cleaned);
+}
+
+/// Selects an OLR row mirroring Excel `vikas calculation` cell `AK6`:
+/// filters `min <= current <= max` and picks the range whose midpoint is
+/// closest to `current`.
+Map<String, dynamic>? selectOlrRow(
+  List<Map<String, dynamic>> catalog, {
+  required String make,
+  required num current,
+}) {
+  var candidates = catalog
+      .where((r) => _normalize(r['Category']) == 'olr')
+      .toList();
+  final makeMatched =
+      candidates.where((r) => _makeMatches(r['make'], make)).toList();
+  if (makeMatched.isNotEmpty) candidates = makeMatched;
+  if (candidates.isEmpty) return null;
+
+  final inRange = <(double, Map<String, dynamic>)>[];
+  final upperFallback = <(double, Map<String, dynamic>)>[];
+  for (final row in candidates) {
+    final minAmp = _parseAmp(row['SUB Category Type 2']);
+    final maxAmp = _parseAmp(row['SUB Category Type 3']);
+    if (minAmp != null && maxAmp != null) {
+      if (minAmp <= current && current <= maxAmp) {
+        final center = (minAmp + maxAmp) / 2;
+        inRange.add(((current - center).abs(), row));
+      }
+      if (maxAmp >= current) {
+        upperFallback.add((maxAmp, row));
+      }
+    }
+  }
+  if (inRange.isNotEmpty) {
+    inRange.sort((a, b) => a.$1.compareTo(b.$1));
+    return inRange.first.$2;
+  }
+  if (upperFallback.isNotEmpty) {
+    upperFallback.sort((a, b) => a.$1.compareTo(b.$1));
+    return upperFallback.first.$2;
+  }
+  return candidates.first;
+}
+
+/// Selects a CT coil row mirroring Excel `vikas calculation` cell `BF6`:
+/// 2 POLE for DLC, 3 POLE for HMI; rating 60 when STARDELTA or current >= 25A,
+/// else 30.
+Map<String, dynamic>? selectCtCoilRow(
+  List<Map<String, dynamic>> catalog, {
+  required String make,
+  required String poleType,
+  required String starterType,
+  required num individualCurrent,
+}) {
+  final targetRating =
+      (starterType.toUpperCase() == 'STARDELTA' || individualCurrent >= 25)
+          ? 60
+          : 30;
+  var candidates = catalog
+      .where((r) => _normalize(r['Category']) == 'ctcoil')
+      .toList();
+  final makeMatched =
+      candidates.where((r) => _makeMatches(r['make'], make)).toList();
+  if (makeMatched.isNotEmpty) candidates = makeMatched;
+  final poleNorm = _normalize(poleType);
+  final poleMatched = candidates
+      .where((r) => _normalize(r['SUB Category Type 2']).contains(poleNorm))
+      .toList();
+  if (poleMatched.isNotEmpty) candidates = poleMatched;
+
+  for (final row in candidates) {
+    final rating = _parseAmp(row['SUB Category Type 3']);
+    if (rating != null && rating.round() == targetRating) return row;
+  }
+  return candidates.isEmpty ? null : candidates.first;
+}
+
+/// Selects a Metal Box row based on controller, application, enclosure type,
+/// pump count, HP, and VFD count so box sizing updates dynamically as user
+/// readings change.
+Map<String, dynamic>? selectMetalBoxRow(
+  List<Map<String, dynamic>> catalog, {
+  required String controller,
+  required String productType,
+  required String panelType,
+  required int pumpCount,
+  required num pumpHp,
+  required int vfdCount,
+  required String multiVfdBypass,
+}) {
+  final boxes = catalog
+      .where((r) => _normalize(r['Category']) == 'metalbox')
+      .toList();
+  if (boxes.isEmpty) return null;
+
+  Map<String, dynamic>? bySku(String sku) {
+    for (final r in boxes) {
+      if (_skuStr(r['SKU']) == sku) return r;
+    }
+    return null;
+  }
+
+  final isOutdoor = panelType.toUpperCase() == 'OUTDOOR';
+  final isDewatering = productType.toUpperCase() == 'DEWATERING';
+  final isBypass = _isYes(multiVfdBypass);
+
+  if (controller == 'DLC') {
+    if (isDewatering) {
+      return bySku('535') ??
+          _selectCatalogRow(catalog, ['Metal Box'], terms: ['DEWATERING']);
+    }
+    if (pumpCount <= 2) {
+      if (isOutdoor) {
+        return bySku('576') ?? bySku('533');
+      }
+      return bySku('533') ??
+          _selectCatalogRow(catalog, ['Metal Box'], terms: ['DLC', '2 PUMP']);
+    }
+    if (pumpCount <= 4) {
+      return bySku('536') ??
+          _selectCatalogRow(catalog, ['Metal Box'], terms: ['DLC', '4 PUMP']);
+    }
+    return bySku('553') ??
+        _selectCatalogRow(catalog, ['Metal Box'], terms: ['DLC', 'PUMP']);
+  }
+
+  // HMI panels
+  if (pumpCount <= 2) {
+    if (pumpHp <= 3) {
+      return bySku('567') ??
+          _selectCatalogRow(catalog, ['Metal Box'], terms: ['HMI', '2PUMP', '3HP']);
+    }
+    if (pumpHp <= 5) {
+      if (isOutdoor) return bySku('609') ?? bySku('611') ?? bySku('567');
+      return bySku('611') ?? bySku('567');
+    }
+    if (vfdCount >= 2 && pumpHp >= 20) return bySku('591') ?? bySku('608');
+    if (vfdCount >= 2 && pumpHp >= 12.5) return bySku('596') ?? bySku('608');
+    if (pumpHp >= 15) return bySku('608') ?? bySku('591');
+    if (vfdCount > 1) return bySku('571') ?? bySku('567');
+    return bySku('621') ??
+        _selectCatalogRow(catalog, ['Metal Box'], terms: ['HMI', '2PUMP']);
+  }
+
+  if (pumpCount == 3) {
+    if (vfdCount == 1) return bySku('585') ?? bySku('568');
+    if (vfdCount >= 3 && pumpHp >= 50) return bySku('549') ?? bySku('623');
+    if (vfdCount >= 2 && pumpHp >= 15) return bySku('623') ?? bySku('579');
+    if (vfdCount >= 2 && isBypass) return bySku('592') ?? bySku('579');
+    if (vfdCount >= 2) return bySku('579') ?? bySku('568');
+    return bySku('568') ??
+        _selectCatalogRow(catalog, ['Metal Box'], terms: ['HMI', '3PUMP']);
+  }
+
+  // 4+ pumps HMI
+  if (vfdCount >= 4) return bySku('581') ?? bySku('555');
+  if (vfdCount >= 2 && pumpHp >= 40) return bySku('548') ?? bySku('555');
+  if (vfdCount >= 2) return bySku('555') ?? bySku('554');
+  return bySku('570') ??
+      _selectCatalogRow(catalog, ['Metal Box'], terms: ['HMI', 'PUMP']);
+}
+
+/// Picks the smallest contactor matching `make`/`coil`/`aux` with rating >= `minAmps`.
+Map<String, dynamic>? _selectContactorByRating(
+  List<Map<String, dynamic>> catalog, {
+  required String make,
+  required String coil,
+  String? aux,
+  required num minAmps,
+}) {
+  var candidates = catalog
+      .where((r) => _normalize(r['Category']) == 'contactor')
+      .toList();
+  final makeMatched =
+      candidates.where((r) => _makeMatches(r['make'], make)).toList();
+  if (makeMatched.isNotEmpty) candidates = makeMatched;
+  final coilNorm = _normalize(coil);
+  final coilMatched = candidates
+      .where((r) => _normalize(r['SUB Category Type 1']) == coilNorm)
+      .toList();
+  if (coilMatched.isNotEmpty) candidates = coilMatched;
+  if (aux != null && aux.isNotEmpty) {
+    final auxNorm = _normalize(aux);
+    final auxMatched = candidates
+        .where((r) => _normalize(r['SUB Category Type 6']).contains(auxNorm))
+        .toList();
+    if (auxMatched.isNotEmpty) candidates = auxMatched;
+  }
+
+  final rated = <(double, Map<String, dynamic>)>[];
+  for (final row in candidates) {
+    final amp = _parseAmp(row['SUB Category Type 3']);
+    if (amp != null && amp >= minAmps) rated.add((amp, row));
+  }
+  if (rated.isEmpty) return candidates.isEmpty ? null : candidates.first;
+  rated.sort((a, b) => a.$1.compareTo(b.$1));
+  return rated.first.$2;
+}
+
+/// Picks the largest contactor below `maxExclusiveAmps` (used for Star contactor
+/// in Star-Delta panels, mirroring Excel `AJ6`).
+Map<String, dynamic>? _selectStarContactor(
+  List<Map<String, dynamic>> catalog, {
+  required String make,
+  required String coil,
+  required num maxExclusiveAmps,
+}) {
+  var candidates = catalog
+      .where((r) => _normalize(r['Category']) == 'contactor')
+      .toList();
+  final makeMatched =
+      candidates.where((r) => _makeMatches(r['make'], make)).toList();
+  if (makeMatched.isNotEmpty) candidates = makeMatched;
+  final coilNorm = _normalize(coil);
+  final coilMatched = candidates
+      .where((r) => _normalize(r['SUB Category Type 1']) == coilNorm)
+      .toList();
+  if (coilMatched.isNotEmpty) candidates = coilMatched;
+  final ncMatched = candidates
+      .where((r) => _normalize(r['SUB Category Type 6']).contains('nc'))
+      .toList();
+  if (ncMatched.isNotEmpty) candidates = ncMatched;
+
+  final below = <(double, Map<String, dynamic>)>[];
+  for (final row in candidates) {
+    final amp = _parseAmp(row['SUB Category Type 3']);
+    if (amp != null && amp < maxExclusiveAmps) below.add((amp, row));
+  }
+  if (below.isEmpty) return null;
+  below.sort((a, b) => b.$1.compareTo(a.$1));
+  return below.first.$2;
 }
 
 Map<String, dynamic>? _selectCatalogRow(
@@ -349,9 +695,8 @@ Map<String, dynamic>? _selectCatalogRow(
   }
 
   if (make != null && make.isNotEmpty) {
-    final nm = _normalize(make);
     final matching =
-        candidates.where((r) => _normalize(r['make']).contains(nm)).toList();
+        candidates.where((r) => _makeMatches(r['make'], make)).toList();
     if (matching.isNotEmpty) candidates = matching;
   }
 
@@ -455,17 +800,35 @@ List<Map<String, dynamic>> buildWorkbookBom(
     late Map<String, String> catalogFields;
     if (selected != null) {
       sku = _skuStr(selected['SKU']);
-      name = '${selected['Item Name'] ?? label}'.trim();
+      final rawName = '${selected['Item Name'] ?? ''}'.trim();
+      if (rawName.isNotEmpty) {
+        name = rawName;
+      } else if (_normalize(selected['Category']) == 'vfd') {
+        final model = '${selected['SUB Category Type 2'] ?? ''}'.trim();
+        final kw = '${selected['SUB Category Type 3'] ?? ''}'.trim();
+        final hp = '${selected['SUB Category Type 4'] ?? ''}'.trim();
+        final rating = [
+          if (kw.isNotEmpty) kw,
+          if (hp.isNotEmpty) '${hp}HP',
+        ].join(' / ');
+        name = [
+          if (model.isNotEmpty) model,
+          if (rating.isNotEmpty) rating,
+        ].join(', ');
+        if (name.isEmpty) name = label;
+      } else {
+        name = label;
+      }
       unitPrice = _num(selected['DP']);
       selectedMake = '${selected['make'] ?? make ?? ''}';
       priceSource = 'FINAL UPDATE SHEET PRICE';
       catalogFields = {
-        'Category': '${selected['Category'] ?? categories[0]}',
+        'Category': '${selected['Category'] ?? categories[0]}'.trim(),
         'make': '${selected['make'] ?? selectedMake}',
         'SUB Category Type 1': '${selected['SUB Category Type 1'] ?? ''}',
         'SUB Category Type 2': '${selected['SUB Category Type 2'] ?? ''}',
         'SUB Category Type 3': '${selected['SUB Category Type 3'] ?? ''}',
-        'Item Name': '${selected['Item Name'] ?? name}',
+        'Item Name': name,
         'Unit': '${selected['Unit'] ?? ''}',
         'List Price': '${selected['List Price'] ?? ''}',
         'DP Discount': '${selected['DP Discount'] ?? ''}',
@@ -534,13 +897,18 @@ List<Map<String, dynamic>> buildWorkbookBom(
         terms: ['HMI'], make: 'SAARK', exactSubcategory: hpBand);
     add('HMI controller', ['Controller'], 1, row: controllerRow);
   } else {
-    final dlcSubcategory =
-        _str(inputs, 'product_type', '').toUpperCase() == 'DEWATERING'
-            ? 'Dewatering'
-            : _str(inputs, 'thermal_protection', 'NO').toUpperCase() == 'YES' ||
-                    _str(inputs, 'humidity_protection', 'NO').toUpperCase() == 'YES'
-                ? 'Thermal'
-                : 'Regular';
+    final dlcSku = dlcControllerSkuFor(
+      productType: _str(inputs, 'product_type', ''),
+      thermalProtection:
+          _str(inputs, 'thermal_protection', 'NO').toUpperCase() == 'YES',
+      humidityProtection:
+          _str(inputs, 'humidity_protection', 'NO').toUpperCase() == 'YES',
+    );
+    final dlcSubcategory = switch (dlcSku) {
+      '10' => 'Dewatering',
+      '11' => 'Thermal',
+      _ => 'Regular',
+    };
     final controllerRow = _selectCatalogRow(catalog, ['Controller'],
         terms: ['DLC'], make: 'SAARK', exactSubcategory: dlcSubcategory);
     add('DLC controller', ['Controller'], 1, row: controllerRow);
@@ -549,29 +917,17 @@ List<Map<String, dynamic>> buildWorkbookBom(
   add('${values['power_supply']}', ['POWER SUPPLY'], 1,
       terms: [controller], make: 'SAARK');
 
-  if (controller == 'DLC') {
-    if (pumpCount <= 2) {
-      add('DLC 2-pump metal box', ['Metal Box'], 1,
-          terms: ['450', '350', '210', 'DLC', '2 PUMP']);
-    } else if (pumpCount <= 4) {
-      add('DLC up-to-4-pump metal box', ['Metal Box'], 1,
-          terms: ['500', '400', '250', 'DLC', '4 PUMP']);
-    } else {
-      add('DLC metal box', ['Metal Box'], 1,
-          terms: ['DLC', 'PUMP']);
-    }
-  } else {
-    if (pumpCount <= 2 && pumpHp <= 3) {
-      add('HMI 2-pump 3HP metal box', ['Metal Box'], 1,
-          terms: ['HMI', '2PUMP', '3HP']);
-    } else if (pumpCount <= 2) {
-      add('HMI 2-pump metal box', ['Metal Box'], 1,
-          terms: ['HMI', '2PUMP']);
-    } else {
-      add('HMI pump metal box', ['Metal Box'], 1,
-          terms: ['HMI', 'PUMP']);
-    }
-  }
+  final metalBoxRow = selectMetalBoxRow(
+    catalog,
+    controller: controller,
+    productType: _str(inputs, 'product_type', 'HYPN'),
+    panelType: _str(inputs, 'panel_type', 'INDOOR'),
+    pumpCount: pumpCount,
+    pumpHp: pumpHp,
+    vfdCount: vfdCount,
+    multiVfdBypass: _str(inputs, 'multivfd_bypass', 'NO'),
+  );
+  add('$controller metal box', ['Metal Box'], 1, row: metalBoxRow);
   if (controller == 'HMI') {
     add('RELAY CARD FOR MANUAL PROTECTION', ['Switch'], 1,
         terms: ['RELAY CARD'], make: 'SAARK');
@@ -585,8 +941,13 @@ List<Map<String, dynamic>> buildWorkbookBom(
         terms: ['MULTISPAN'], make: 'MULTISPAN');
   }
   if (vfdCount > 0) {
+    final vfdRow = selectVfdRow(
+      catalog,
+      make: _str(inputs, 'vfd_make'),
+      pumpHp: pumpHp,
+    );
     add('VFD drive', ['VFD'], vfdCount,
-        make: _str(inputs, 'vfd_make'), capacity: pumpHp);
+        make: _str(inputs, 'vfd_make'), capacity: pumpHp, row: vfdRow);
   }
 
   final incomer = '${values['main_incomer_type']}';
@@ -597,19 +958,17 @@ List<Map<String, dynamic>> buildWorkbookBom(
         make: breakerMake,
         capacity: incomingCapacity);
     add('MCCB spreader', ['MCCB'], 1,
-        terms: ['SPREADER'],
-        make: '${prefs['spreader_make']}',
+        terms: ['SPREADER', poleCount],
+        make: breakerMake,
         capacity: _num(values['total_current']));
   } else if (incomer.contains('YELLOW SWITCH')) {
-    final poleCount = incomer.contains('FOUR') ? '4 POLE' : '3 POLE';
+    final lbCode = incomer.contains('FOUR') ? 'LB-4P' : 'LB-3P';
     final yellowSwitchRow = _selectCatalogRow(catalog, ['Switch'],
-        terms: [poleCount, 'YELLOW'],
-        make: breakerMake,
+        exactSubcategory: lbCode,
         capacity: incomingCapacity);
     if (yellowSwitchRow != null) {
       add('Main incomer yellow switch', ['Switch'], 1,
-          terms: [poleCount, 'YELLOW'],
-          make: breakerMake,
+          subcategory: lbCode,
           capacity: incomingCapacity,
           row: yellowSwitchRow);
     }
@@ -625,38 +984,116 @@ List<Map<String, dynamic>> buildWorkbookBom(
 
   add('Control MCB 1P 6A', ['MCB'], controller == 'HMI' ? 1 : 0,
       make: breakerMake, capacity: 6, subcategory: '1P');
-  final breakerCategory =
-      '${prefs['mcb_type']}'.toUpperCase() == 'MCB' ? 'MCB' : 'MCCB';
+  // Excel AG8: >= 60A individual pump current switches from MCB to MCCB.
+  final explicitBreakerType =
+      _str(inputs, 'individual_breaker_type', '').toUpperCase();
+  final resolvedBreakerType = explicitBreakerType.isNotEmpty
+      ? explicitBreakerType
+      : _str(values, 'individual_breaker_type',
+          breakerCapacity >= 60 ? 'MCCB' : 'MCB');
+  final breakerCategory = resolvedBreakerType == 'MCB' ? 'MCB' : 'MCCB';
   final poles = phase == '3PH' ? '3P' : '2P';
   final selectedBreakerCapacity = breakerCategory == 'MCB'
       ? (poles == '3P'
           ? (breakerCapacity <= 6 ? 16 : (breakerCapacity < 10 ? 10 : breakerCapacity))
           : (breakerCapacity < 10 ? 10 : breakerCapacity))
       : breakerCapacity;
+  final breakerTerms = breakerCategory == 'MCCB'
+      ? [poles == '2P' ? '3P' : poles, breakingCapacity]
+      : [poles];
   add('Individual pump breaker', [breakerCategory],
       _num(values['individual_breaker_count']),
-      terms: [poles],
+      terms: breakerTerms,
       make: breakerMake,
       capacity: selectedBreakerCapacity,
-      subcategory: '${prefs['mcb_type']}');
+      subcategory: breakerCategory == 'MCB' ? resolvedBreakerType : null);
   if (_num(values['timer_count']) > 0) {
     add('Star-delta timer', ['Timer'], _num(values['timer_count']),
         terms: ['30S'], make: 'MULTISPAN');
   }
-  final selectedContactorCapacity = controller == 'DLC' &&
-          '${values['starter_type']}'.toUpperCase() == 'DOL' &&
-          _num(values['individual_pump_current']) <= 6
-      ? 12
-      : _num(inputs['contactor_capacity'],
-          _num(values['individual_pump_current']));
-  add('Contactor', ['CONTACTOR'], _num(values['contactor_count']),
-      terms: ['${prefs['contactor_coil']}'],
-      make: '${prefs['contactor_make']}',
-      capacity: selectedContactorCapacity);
-  add('Overload relay', ['OLR'], _num(values['olr_count']),
+  final contactorCount = _int(values['contactor_count']);
+  final starterType = '${values['starter_type']}'.toUpperCase();
+  final individualCurr = _num(values['individual_pump_current']);
+  final contactorMake = '${prefs['contactor_make']}';
+  final contactorCoil = '${prefs['contactor_coil']}';
+  final hasContactorOverride = inputs['contactor_capacity'] != null &&
+      '${inputs['contactor_capacity']}'.trim().isNotEmpty;
+
+  if (contactorCount > 0) {
+    if (hasContactorOverride) {
+      add('Contactor', ['CONTACTOR'], contactorCount,
+          terms: [contactorCoil],
+          make: contactorMake,
+          capacity: _num(inputs['contactor_capacity']));
+    } else if (starterType == 'STARDELTA' && contactorCount > pumpCount) {
+      // Excel AJ6: Main/Delta contactors rated at 0.58 × FLC (NO aux),
+      // Star contactor one step smaller (NC aux).
+      final mainQty = contactorCount - pumpCount;
+      final starQty = pumpCount;
+      final mainRow = _selectContactorByRating(
+        catalog,
+        make: contactorMake,
+        coil: contactorCoil,
+        aux: 'NO',
+        minAmps: individualCurr * 0.58,
+      );
+      final mainRating = mainRow != null
+          ? (_parseAmp(mainRow['SUB Category Type 3']) ?? individualCurr)
+          : individualCurr;
+      final starRow = _selectStarContactor(
+            catalog,
+            make: contactorMake,
+            coil: contactorCoil,
+            maxExclusiveAmps: mainRating,
+          ) ??
+          mainRow;
+      if (mainRow != null &&
+          starRow != null &&
+          _skuStr(mainRow['SKU']) == _skuStr(starRow['SKU'])) {
+        add('Contactor', ['CONTACTOR'], contactorCount, row: mainRow);
+      } else {
+        add('Contactor (Main/Delta)', ['CONTACTOR'], mainQty, row: mainRow);
+        add('Contactor (Star)', ['CONTACTOR'], starQty, row: starRow);
+      }
+    } else {
+      // DOL: DLC 2-pump <= 6A uses 12A (SKU 213) per PDF reference;
+      // otherwise Excel AJ6: smallest contactor >= 1.2 × FLC.
+      final dolMinAmps = (controller == 'DLC' && individualCurr <= 6)
+          ? 12
+          : individualCurr * 1.2;
+      final dolRow = _selectContactorByRating(
+        catalog,
+        make: contactorMake,
+        coil: contactorCoil,
+        aux: 'NC',
+        minAmps: dolMinAmps,
+      );
+      add('Contactor', ['CONTACTOR'], contactorCount,
+          terms: [contactorCoil],
+          make: contactorMake,
+          capacity: dolMinAmps,
+          row: dolRow);
+    }
+  }
+  final olrCount = _num(values['olr_count']);
+  if (olrCount > 0) {
+    final olrOverride = inputs['olr_capacity'];
+    // Excel AK4: DOL uses full FLC; Star-Delta uses 0.5 × FLC inside delta loop.
+    final olrTargetCurrent =
+        (olrOverride != null && '$olrOverride'.trim().isNotEmpty)
+            ? _num(olrOverride)
+            : _num(values['olr_target_current'],
+                starterType == 'STARDELTA' ? individualCurr * 0.5 : individualCurr);
+    final olrRow = selectOlrRow(
+      catalog,
       make: '${prefs['olr_make']}',
-      capacity: _num(inputs['olr_capacity'],
-          _num(values['individual_pump_current'])));
+      current: olrTargetCurrent,
+    );
+    add('Overload relay', ['OLR'], olrCount,
+        make: '${prefs['olr_make']}',
+        capacity: olrTargetCurrent,
+        row: olrRow);
+  }
   add('Single phasing preventer', ['SPP'], _num(values['spp_count']),
       make: '${prefs['spp_make']}');
 
@@ -727,14 +1164,17 @@ List<Map<String, dynamic>> buildWorkbookBom(
         subcategory: _fmtNum(outputWireSize));
   }
 
-  if (controller == 'DLC' && pumpCount == 2) {
-    add('Spiral Sleeve 9mm', ['Spiral'], 2,
-        terms: ['9MM']);
-    add('Cable Tie 2.5 X 100', ['Cable Tie'], 10,
-        terms: ['2.5', '100']);
-    add('Gasket 25X5', ['Gasket'], 1,
-        terms: ['25X5']);
-  }
+  // Accessories scaled dynamically with pump count, HP, and controller type
+  // (previously only emitted for DLC 2-pump panels).
+  add('Spiral Sleeve 9mm', ['Spiral'], pumpCount,
+      terms: ['9MM']);
+  add('Cable Tie 2.5 X 100', ['Cable Tie'], pumpCount * 5,
+      terms: ['2.5', '100']);
+  final gasketQty = (controller == 'DLC' && pumpCount <= 2)
+      ? 1
+      : (pumpHp > 7.5 || controller == 'HMI' ? 4 : 2);
+  add('Gasket 25X5', ['Gasket'], gasketQty,
+      terms: ['25X5']);
 
   // CTS per color (Excel AV5 logic)
   final individualCurrent = _num(values['individual_pump_current']);
@@ -765,10 +1205,18 @@ List<Map<String, dynamic>> buildWorkbookBom(
   }
   add('CTS 4U grey', ['Terminal'], _num(values['control_cts_count']),
       terms: ['GREY'], make: '${prefs['cts_make']}', subcategory: '4U');
-  if (controller == 'DLC' && pumpCount == 2) {
-    add('EP - 2.5/4U', ['Terminal'], 5,
+  final epControlQty = _num(values['control_cts_count']) > 0
+      ? (pumpCount * 2.5).ceil()
+      : 0;
+  final epPowerQty = outputCtsCount > 0
+      ? (pumpCount * 2.5).ceil()
+      : 0;
+  if (epControlQty > 0) {
+    add('EP - 2.5/4U', ['Terminal'], epControlQty,
         terms: ['EP', '2.5', '4U'], make: '${prefs['cts_make']}');
-    add('EP - 6/10U', ['Terminal'], 5,
+  }
+  if (epPowerQty > 0) {
+    add('EP - 6/10U', ['Terminal'], epPowerQty,
         terms: ['EP', '6', '10U'], make: '${prefs['cts_make']}');
   }
   add('End lock', ['ENDLOCK'], _num(values['endlock_count']),
@@ -777,7 +1225,7 @@ List<Map<String, dynamic>> buildWorkbookBom(
       controller == 'HMI' || controller == 'DLC';
   if (hasControllerCircuit && _num(values['cable_tray_count']) > 0) {
     final mainTraySize = _str(inputs, 'cable_tray_main_size',
-        pumpHp > 7.5 ? '45X60' : '25X60');
+        starterType == 'STARDELTA' ? '45X60' : '25X60');
     add('Cable tray 25X45', ['Cable Tray'], controller == 'HMI' ? 1 : 0,
         subcategory: '25X45');
     add('Cable tray $mainTraySize', ['Cable Tray'],
@@ -795,34 +1243,51 @@ List<Map<String, dynamic>> buildWorkbookBom(
       terms: ['NC ELEMENT'], make: '${prefs['selector_make']}');
 
   if (_num(values['indicator_count']) > 0) {
-    final colors =
-        phase == '3PH' ? ['RED', 'YELLOW', 'BLUE'] : ['AMBER', 'GREEN'];
-    for (final color in colors) {
-      add('$color indicator', ['Switch'], 1,
-          terms: [color, 'INDICATOR'], make: '${prefs['indicator_make']}');
+    Map<String, dynamic>? indicatorByColor(String color) {
+      final cNorm = _normalize(color);
+      for (final row in catalog) {
+        if (_normalize(row['Category']) != 'switch') continue;
+        final nm = _normalize(row['Item Name']);
+        if (nm.contains('indicator') && nm.contains(cNorm)) return row;
+      }
+      return null;
     }
-    final remaining =
-        _num(values['indicator_count']) - colors.length;
-    if (remaining > 0) {
-      add('Additional indicator', ['Switch'], remaining,
-          terms: ['AMBER', 'INDICATOR'], make: '${prefs['indicator_make']}');
+
+    // Excel BD6: 3PH gets R/Y/B (1 each); AMBER = OLR count (trip); GREEN = pump count (run).
+    if (phase == '3PH') {
+      for (final color in ['RED', 'YELLOW', 'BLUE']) {
+        add('$color indicator', ['Switch'], 1,
+            terms: [color, 'INDICATOR'],
+            make: '${prefs['indicator_make']}',
+            row: indicatorByColor(color));
+      }
     }
+    if (olrCount > 0) {
+      add('AMBER indicator', ['Switch'], olrCount,
+          terms: ['AMBER', 'INDICATOR'],
+          make: '${prefs['indicator_make']}',
+          row: indicatorByColor('AMBER'));
+    }
+    add('GREEN indicator', ['Switch'], pumpCount,
+        terms: ['GREEN', 'INDICATOR'],
+        make: '${prefs['indicator_make']}',
+        row: indicatorByColor('GREEN'));
   }
   add('Aluminium indicator plate', ['Label'],
       _num(values['indicator_plate_count']),
       terms: ['ALUMINIUM', 'PLATE'], make: '${prefs['label_make']}');
-  if (controller == 'DLC') {
-    add('CT coil', ['CT COIL'], _num(values['ct_coil_count']),
-        make: 'SAARK',
-        capacity: 30,
-        subcategory: '30-02 HOLE',
-        terms: ['30', '2 HOLE']);
-  } else {
-    add('CT coil', ['CT COIL'], _num(values['ct_coil_count']),
-        make: '${prefs['ct_coil_make']}',
-        capacity: _num(values['individual_pump_current']),
-        subcategory: '${prefs['ct_coil_type']}');
-  }
+  final ctCoilRow = selectCtCoilRow(
+    catalog,
+    make: '${prefs['ct_coil_make']}',
+    poleType: '${prefs['ct_coil_type']}',
+    starterType: starterType,
+    individualCurrent: individualCurr,
+  );
+  add('CT coil', ['CT COIL'], _num(values['ct_coil_count']),
+      make: '${prefs['ct_coil_make']}',
+      capacity: (starterType == 'STARDELTA' || individualCurr >= 25) ? 60 : 30,
+      subcategory: '${prefs['ct_coil_type']}',
+      row: ctCoilRow);
   add('Door key', ['Key'], _num(values['door_key_count']),
       terms: ['LOCK']);
   add('Door lock', ['LOCK'], _num(values['door_lock_count']),
@@ -836,7 +1301,82 @@ List<Map<String, dynamic>> buildWorkbookBom(
         _num(values['panel_sticker_count']));
   }
 
-  return lines;
+  final indexed = List.generate(lines.length, (i) => (i, lines[i]));
+  indexed.sort((a, b) {
+    final rankDiff = _bomSequenceRank(a.$2).compareTo(_bomSequenceRank(b.$2));
+    if (rankDiff != 0) return rankDiff;
+    return a.$1.compareTo(b.$1);
+  });
+  return [for (final entry in indexed) entry.$2];
+}
+
+/// Orders generated BOM lines to match the standard Saark quotation sequence:
+/// Controller → Power Supply → CT Coil → Breakers/MCCB/MCB → Contactor/OLR →
+/// Terminals (CTS/EP) → End Lock → DIN Rail → Cable Tray → Metal Box →
+/// Control/Power Wires → Lugs → Spiral Sleeve → Cable Tie → Gasket → Screws →
+/// Selector/NO/NC/Indicators → Aluminium Plate → Door Lock → Door Key →
+/// Ferrule → Z Clamp → Stickers.
+int _bomSequenceRank(Map<String, dynamic> line) {
+  final category = '${line['Category'] ?? ''}'.trim().toUpperCase();
+  final name = '${line['Item_Name'] ?? ''}'.trim().toUpperCase();
+
+  if (category == 'CONTROLLER') return 1;
+  if (category == 'POWER SUPPLY') return 2;
+  if (name.contains('RELAY CARD')) return 3;
+  if (category == 'CT COIL') return 4;
+  if (category == 'ISOLATOR') return 5;
+  if (category == 'VFD') return 6;
+  if (category == 'MCCB') return name.contains('SPREADER') ? 8 : 7;
+  if (category == 'SWITCH' &&
+      (name.contains('DOOR MOUNT') || name.contains('YELLOW SWITCH'))) {
+    return 9;
+  }
+  if (category == 'SLEEVE') return 10;
+  if (category == 'INSULATOR') return 11;
+  if (category == 'MCB') return 12;
+  if (category == 'CONTACTOR') return 13;
+  if (category == 'TIMER') return 14;
+  if (category == 'OLR') return 15;
+  if (category == 'SPP') return 16;
+  if (category == 'TERMINAL') {
+    if (name.contains('EP')) {
+      return name.contains('2.5') ? 19 : 20;
+    }
+    if (name.contains('4U')) return 18;
+    return 17; // Power CTS (6U / 10U / 16U / CBB)
+  }
+  if (category == 'ENDLOCK') return 21;
+  if (category == 'DIN RAIL') return 22;
+  if (category == 'CABLE TRAY') return 23;
+  if (category == 'METAL BOX') return 24;
+  if (category == 'FAN') return 25;
+  if (category == 'AIR FILTER') return 26;
+  if (category == 'TUBE' || category == 'LIGHT') return 27;
+  if (name.contains('DOOR LIMIT')) return 28;
+  if (category == 'WIRE') {
+    return name.contains('0.5') ? 29 : 30;
+  }
+  if (category == 'LUGS') {
+    if (name.contains('0.5')) {
+      return name.contains('TWIN') ? 32 : 31;
+    }
+    return name.contains('TWIN') ? 34 : 33;
+  }
+  if (category == 'SPIRAL') return 35;
+  if (category == 'CABLE TIE') return 36;
+  if (category == 'GASKET') return 37;
+  if (category == 'SCREW') return 38;
+  if (name.contains('SELECTOR SWITCH')) return 39;
+  if (name.contains('NO ELEMENT')) return 40;
+  if (name.contains('NC ELEMENT')) return 41;
+  if (name.contains('INDICATOR')) return 42;
+  if (category == 'LABEL') return 43;
+  if (category == 'LOCK') return 44;
+  if (category == 'KEY') return 45;
+  if (category == 'FERRULE') return 46;
+  if (category == 'Z CLAMP') return 47;
+  if (category == 'PANEL STICKERS') return 48;
+  return 99;
 }
 
 /// Python-style round(): round half to even (matches the ERP engine totals).
@@ -872,7 +1412,11 @@ final exactDlcTwoPumpThreeHp =
     _num(inputs['pump_hp']) == 3 &&
     _int(inputs['num_vfd'], 0) == 0 &&
     '${values['controller_type']}'.toUpperCase() == 'DLC';
-if (exactDlcTwoPumpThreeHp) labor = 800;
+if (exactDlcTwoPumpThreeHp) {
+  labor = 800 +
+      _num(values['panel_stand_cost']) +
+      _num(values['lan_bms_cost']);
+}
 final grand = _pyRound2(materialTotal + labor);
   return {
     'values': values,
